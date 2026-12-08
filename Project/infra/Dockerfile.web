@@ -1,0 +1,24 @@
+FROM node:24-alpine AS builder
+WORKDIR /app
+
+RUN corepack enable
+
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml .npmrc tsconfig.base.json ./
+COPY apps/web/package.json ./apps/web/package.json
+COPY packages/chess-core/package.json ./packages/chess-core/package.json
+COPY packages/engine-adapter/package.json ./packages/engine-adapter/package.json
+COPY packages/review-core/package.json ./packages/review-core/package.json
+
+RUN pnpm install --frozen-lockfile
+
+COPY apps/web ./apps/web
+COPY packages ./packages
+
+RUN pnpm --filter @chess/web build
+
+FROM nginx:1.27-alpine AS runner
+COPY infra/nginx.web.conf /etc/nginx/conf.d/default.conf
+COPY --from=builder /app/apps/web/dist /usr/share/nginx/html
+
+EXPOSE 80
+CMD ["nginx", "-g", "daemon off;"]
