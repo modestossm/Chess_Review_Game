@@ -1,0 +1,187 @@
+import { useEffect, useState } from 'react';
+import { Crown, FileInput, History, Moon, Scale, Sun, WifiOff } from 'lucide-react';
+import { PieceStyleProvider, usePieceStyle } from './contexts/PieceStyleContext';
+import { ThemeProvider, useTheme } from './contexts/ThemeContext';
+import { I18nProvider, useI18n } from './i18n/I18nContext';
+import type { StoredGame } from './services/storage';
+import { HistoryView } from './views/HistoryView';
+import { ImportView } from './views/ImportView';
+import { LicensesView } from './views/LicensesView';
+import { PlayView } from './views/PlayView';
+import { ReviewView } from './views/ReviewView';
+
+type Tab = 'play' | 'import' | 'history' | 'review' | 'licenses';
+
+function AppShell() {
+  const { t, locale, setLocale } = useI18n();
+  const { theme, toggleTheme } = useTheme();
+  const { pieceStyle, togglePieceStyle } = usePieceStyle();
+  const [tab, setTab] = useState<Tab>('play');
+  const [activeReviewGame, setActiveReviewGame] = useState<StoredGame | null>(null);
+  const [pendingPlayFen, setPendingPlayFen] = useState<string | null>(null);
+  const [isOffline, setIsOffline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? !navigator.onLine : false,
+  );
+
+  useEffect(() => {
+    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setIsOffline(true);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  const openReview = (game: StoredGame) => {
+    setActiveReviewGame(game);
+    setTab('review');
+  };
+
+  const playFromFen = (fen: string) => {
+    setPendingPlayFen(fen);
+    setTab('play');
+  };
+
+  const navItems: { key: Exclude<Tab, 'review'>; label: string; icon: typeof Crown }[] = [
+    { key: 'play', label: t.nav.play, icon: Crown },
+    { key: 'import', label: t.nav.import, icon: FileInput },
+    { key: 'history', label: t.nav.history, icon: History },
+    { key: 'licenses', label: t.nav.licenses, icon: Scale },
+  ];
+
+  return (
+    <div className="h-dvh w-full overflow-hidden flex flex-col bg-stone-100 text-stone-900 dark:bg-[#161512] dark:text-stone-100">
+      <header className="shrink-0 z-40 border-b border-stone-300 dark:border-stone-800 bg-white/90 dark:bg-[#1b1916]/90 backdrop-blur">
+        <div className="max-w-[1440px] mx-auto px-3 sm:px-5 h-12 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setTab('play')}
+            className="flex items-center gap-2 font-bold text-base sm:text-lg tracking-tight cursor-pointer"
+          >
+            <span className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center">
+              <Crown className="w-4 h-4" />
+            </span>
+            <span>{t.appName}</span>
+          </button>
+
+          <nav className="hidden md:flex items-center gap-1">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  data-testid={`nav-${item.key}`}
+                  onClick={() => setTab(item.key)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition cursor-pointer ${
+                    active
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-stone-700 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-stone-800'
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="flex items-center gap-2">
+            {isOffline && (
+              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 text-xs font-medium">
+                <WifiOff className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{t.offline.badge}</span>
+              </span>
+            )}
+            <button
+              type="button"
+              data-testid="piece-style-toggle-btn"
+              onClick={togglePieceStyle}
+              title={t.pieceStyle.label}
+              className="hidden sm:inline-flex items-center px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-200 dark:hover:bg-stone-800 text-xs font-semibold cursor-pointer"
+            >
+              {pieceStyle === 'sculpted' ? t.pieceStyle.sculpted : t.pieceStyle.classic}
+            </button>
+            <button
+              type="button"
+              data-testid="lang-toggle-btn"
+              onClick={() => setLocale(locale === 'pt-BR' ? 'en' : 'pt-BR')}
+              className="px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-200 dark:hover:bg-stone-800 text-xs font-semibold cursor-pointer"
+            >
+              {locale === 'pt-BR' ? 'PT-BR' : 'EN'}
+            </button>
+            <button
+              type="button"
+              data-testid="theme-toggle-btn"
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? t.theme.toLight : t.theme.toDark}
+              className="p-2 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-200 dark:hover:bg-stone-800 cursor-pointer"
+            >
+              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
+
+        {/* Mobile nav bar */}
+        <nav className="md:hidden grid grid-cols-4 border-t border-stone-200 dark:border-stone-800">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => setTab(item.key)}
+                className={`flex flex-col items-center justify-center py-1.5 text-[11px] font-medium cursor-pointer ${
+                  active
+                    ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/10'
+                    : 'text-stone-600 dark:text-stone-400'
+                }`}
+              >
+                <Icon className="w-4 h-4 mb-0.5" />
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
+      </header>
+
+      <main className="flex-1 min-h-0 max-w-[1440px] w-full mx-auto px-2 sm:px-4 py-2 overflow-hidden flex flex-col">
+        {tab === 'play' && (
+          <PlayView
+            initialFen={pendingPlayFen}
+            onConsumeInitialFen={() => setPendingPlayFen(null)}
+            onOpenReview={openReview}
+          />
+        )}
+        {tab === 'import' && (
+          <ImportView onOpenReview={openReview} onPlayFromFen={playFromFen} />
+        )}
+        {tab === 'history' && <HistoryView onOpenReview={openReview} />}
+        {tab === 'review' && activeReviewGame && (
+          <ReviewView
+            game={activeReviewGame}
+            onGameUpdated={(updated) => setActiveReviewGame(updated)}
+            onBack={() => setTab('history')}
+          />
+        )}
+        {tab === 'licenses' && <LicensesView />}
+      </main>
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ThemeProvider>
+      <PieceStyleProvider>
+        <I18nProvider>
+          <AppShell />
+        </I18nProvider>
+      </PieceStyleProvider>
+    </ThemeProvider>
+  );
+}
