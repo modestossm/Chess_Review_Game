@@ -1,0 +1,10 @@
+dist
+node_modules
+coverage
+pnpm-lock.yaml
+apps/web/public/stockfish
+apps/web/src/generated
+playwright-report
+test-results
+licenses/GPL-3.0.txt
+apps/web/public/licenses

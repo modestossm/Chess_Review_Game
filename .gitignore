@@ -1,0 +1,13 @@
+Documentação/
+Project/README.md
+node_modules/
+dist/
+.env
+.env.local
+.env.*.local
+Project/apps/web/public/stockfish/
+Project/apps/web/src/generated/
+coverage/
+playwright-report/
+test-results/
+.DS_Store
