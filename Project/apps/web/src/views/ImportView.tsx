@@ -11,8 +11,10 @@ import {
   type ExternalGameSummary,
 } from '@chess/chess-core';
 import { FileUp, Globe, Search, Sparkles } from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
 import { useI18n } from '../i18n/I18nContext';
 import { saveGame, type StoredGame } from '../services/storage';
+import { syncGameCreated } from '../services/syncService';
 
 interface ImportViewProps {
   onOpenReview: (game: StoredGame) => void;
@@ -30,6 +32,7 @@ function createId(): string {
 
 export function ImportView({ onOpenReview, onPlayFromFen }: ImportViewProps) {
   const { t } = useI18n();
+  const { user } = useAuth();
   const [tab, setTab] = useState<ImportTab>('pgn');
   const [pgnInput, setPgnInput] = useState('');
   const [lichessQuery, setLichessQuery] = useState('');
@@ -74,6 +77,11 @@ export function ImportView({ onOpenReview, onPlayFromFen }: ImportViewProps) {
     };
 
     await saveGame(stored);
+    if (user) {
+      const synced = await syncGameCreated(stored);
+      onOpenReview(synced);
+      return;
+    }
     onOpenReview(stored);
   };
 

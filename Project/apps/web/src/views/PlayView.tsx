@@ -38,6 +38,7 @@ import { ChessBoard, type BoardArrow } from '../components/ChessBoard';
 import { MoveList } from '../components/MoveList';
 import { PlayerBar } from '../components/PlayerBar';
 import { ReviewStatsCard } from '../components/ReviewStatsCard';
+import { useAuth } from '../contexts/AuthContext';
 import { usePieceStyle } from '../contexts/PieceStyleContext';
 import { useI18n } from '../i18n/I18nContext';
 import {
@@ -48,6 +49,7 @@ import {
 } from '../services/engineService';
 import { soundService } from '../services/sound';
 import { saveGame, updateGameReview, type StoredGame } from '../services/storage';
+import { syncGameCreated, syncReviewSaved } from '../services/syncService';
 
 type PlayMode = 'bot' | 'pass-and-play';
 type ColorChoice = 'w' | 'b' | 'random';
@@ -67,7 +69,10 @@ function createGameId(): string {
 
 export function PlayView({ initialFen, onConsumeInitialFen, onOpenReview }: PlayViewProps) {
   const { t } = useI18n();
+  const { user } = useAuth();
   const { pieceStyle, setPieceStyle } = usePieceStyle();
+  const userRef = useRef(user);
+  userRef.current = user;
 
   const [mode, setMode] = useState<PlayMode>('bot');
   const [selectedBotId, setSelectedBotId] = useState<string>('bot-800');
@@ -279,6 +284,11 @@ export function PlayView({ initialFen, onConsumeInitialFen, onOpenReview }: Play
       const promise = (async () => {
         await saveGame(stored);
         setSavedGame(stored);
+        if (userRef.current) {
+          const synced = await syncGameCreated(stored);
+          setSavedGame(synced);
+          return synced;
+        }
         return stored;
       })();
       persistPromiseRef.current = promise;
@@ -501,6 +511,13 @@ export function PlayView({ initialFen, onConsumeInitialFen, onOpenReview }: Play
         }
         setPostGameReview(result);
         await updateGameReview(activeGameId, result);
+        if (userRef.current) {
+          const synced = await syncReviewSaved(activeGameId, result);
+          if (synced) {
+            setSavedGame((prev) => (prev && prev.id === activeGameId ? synced : prev));
+            return;
+          }
+        }
         setSavedGame((prev) => (prev && prev.id === activeGameId ? { ...prev, review: result } : prev));
       } catch {
         // Ignore aborted analysis or transient worker resets

@@ -31,6 +31,7 @@ import {
   RefreshCw,
   RotateCcw,
   Send,
+  Share2,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -47,8 +48,10 @@ import {
   ReviewStatsCard,
   type ReviewCategoryFilter,
 } from '../components/ReviewStatsCard';
+import { useAuth } from '../contexts/AuthContext';
 import { usePlayerAvatar } from '../contexts/PlayerAvatarContext';
 import { useI18n } from '../i18n/I18nContext';
+import { apiClient } from '../services/apiClient';
 import { getBotAvatarUrl } from '../services/playerAvatar';
 import {
   explainMoveWithAi,
@@ -70,12 +73,15 @@ import {
   getCachedAiExplanation,
   saveCachedAiExplanation,
   updateGameReview,
+  updateGameSyncMeta,
   type CachedAiExplanation,
   type StoredGame,
 } from '../services/storage';
+import { fetchRemoteReviewIfNeeded, syncReviewSaved } from '../services/syncService';
 
 interface ReviewViewProps {
   game: StoredGame;
+  readOnlyShared?: boolean;
   onGameUpdated: (updated: StoredGame) => void;
 }
 
@@ -118,9 +124,12 @@ function buildAiCacheKey(
   return `${gameId}:${ply}:${config.provider}:${config.model}:${config.tone}:${locale}`;
 }
 
-export function ReviewView({ game, onGameUpdated }: ReviewViewProps) {
+export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: ReviewViewProps) {
   const { t, locale } = useI18n();
+  const { user } = useAuth();
   const { playerAvatarUrl } = usePlayerAvatar();
+  const [shareCopied, setShareCopied] = useState<boolean>(false);
+  const [shareBusy, setShareBusy] = useState<boolean>(false);
 
   const [review, setReview] = useState<BasicGameReview | undefined>(game.review);
   const [depthPreset, setDepthPreset] = useState<ReviewDepthPreset>(() =>
@@ -233,7 +242,12 @@ export function ReviewView({ game, onGameUpdated }: ReviewViewProps) {
         setReview(result);
         setCategoryFilter(null);
         await updateGameReview(game.id, result);
-        onGameUpdated({ ...game, review: result });
+        if (user && !readOnlyShared) {
+          const synced = await syncReviewSaved(game.id, result);
+          onGameUpdated(synced ?? { ...game, review: result, reviewStatus: 'completed' });
+        } else {
+          onGameUpdated({ ...game, review: result });
+        }
       } catch (err) {
         if ((err as Error)?.name !== 'AbortError' && (err as Error)?.name !== 'EngineAbortedError') {
           resetEngineWorker();
@@ -244,7 +258,7 @@ export function ReviewView({ game, onGameUpdated }: ReviewViewProps) {
         }
       }
     },
-    [game, onGameUpdated],
+    [game, onGameUpdated, readOnlyShared, user],
   );
 
   useEffect(() => {
@@ -270,10 +284,32 @@ export function ReviewView({ game, onGameUpdated }: ReviewViewProps) {
   }, [game.id, game.moves.length, game.review]);
 
   useEffect(() => {
-    if (!game.review && game.moves.length > 0) {
-      void startAnalysis(depthPreset);
+    let active = true;
+    if (!game.review && game.moves.length > 0 && !readOnlyShared) {
+      if (user && game.remoteId) {
+        void (async () => {
+          const remote = await fetchRemoteReviewIfNeeded(game);
+          if (!active) return;
+          if (remote) {
+            setReview(remote.review);
+            setDepthPreset(depthToPreset(remote.review.depth));
+            onGameUpdated({
+              ...game,
+              review: remote.review,
+              reviewStatus: 'completed',
+              shareId: remote.shareId,
+              isShared: remote.isShared,
+            });
+          } else {
+            void startAnalysis(depthPreset);
+          }
+        })();
+      } else {
+        void startAnalysis(depthPreset);
+      }
     }
     return () => {
+      active = false;
       abortRef.current?.abort();
       retryAbortRef.current?.abort();
     };
@@ -920,6 +956,44 @@ export function ReviewView({ game, onGameUpdated }: ReviewViewProps) {
     URL.revokeObjectURL(url);
   };
 
+  const handleShareReview = async () => {
+    if (!review || !user || readOnlyShared) {
+      return;
+    }
+    setShareBusy(true);
+    try {
+      let targetGame = game;
+      if (!targetGame.remoteId) {
+        const synced = await syncReviewSaved(targetGame.id, review);
+        if (synced) {
+          targetGame = synced;
+        }
+      }
+      if (!targetGame.remoteId) {
+        return;
+      }
+      const res = await apiClient.setReviewShare(targetGame.remoteId, true);
+      await updateGameSyncMeta(targetGame.id, {
+        shareId: res.shareId,
+        isShared: res.isPublic,
+      });
+      onGameUpdated({
+        ...targetGame,
+        review,
+        shareId: res.shareId,
+        isShared: res.isPublic,
+      });
+      if (res.shareId && typeof window !== 'undefined') {
+        const shareUrl = `${window.location.origin}/?share=${encodeURIComponent(res.shareId)}`;
+        await navigator.clipboard.writeText(shareUrl).catch(() => undefined);
+        setShareCopied(true);
+        setTimeout(() => setShareCopied(false), 2000);
+      }
+    } finally {
+      setShareBusy(false);
+    }
+  };
+
   const explainSingleMoveWithAi = async (targetMove: ReviewedMove) => {
     if (!isAiConfigured(aiConfig)) {
       setAiModalOpen(true);
@@ -1183,28 +1257,35 @@ export function ReviewView({ game, onGameUpdated }: ReviewViewProps) {
           data-testid="review-toolbar"
           className="shrink-0 flex flex-col lg:flex-row lg:items-center gap-1.5 rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-1.5 lg:px-2.5 lg:py-1"
         >
-          <div className="grid grid-cols-2 lg:flex lg:items-center gap-1.5 lg:shrink-0">
-            <select
-              data-testid="review-depth-select"
-              value={depthPreset}
-              disabled={analyzing}
-              onChange={(e) => setDepthPreset(e.target.value as ReviewDepthPreset)}
-              className="h-7 lg:h-auto w-full lg:w-auto min-w-0 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 px-2 py-0.5 lg:py-1 text-xs"
-            >
-              <option value="fast">{t.review.depthPresets.fast}</option>
-              <option value="standard">{t.review.depthPresets.standard}</option>
-              <option value="deep">{t.review.depthPresets.deep}</option>
-            </select>
-            <button
-              type="button"
-              disabled={analyzing}
-              onClick={() => startAnalysis(depthPreset)}
-              className="h-7 lg:h-auto inline-flex items-center justify-center gap-1 px-2 lg:px-2.5 py-0.5 lg:py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
-            >
-              <Sparkles className="w-3.5 h-3.5 shrink-0" />
-              {t.review.reanalyze}
-            </button>
-          </div>
+          {readOnlyShared ? (
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-semibold shrink-0">
+              <Share2 className="w-3.5 h-3.5" />
+              {t.review.sharedReadOnlyBadge}
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 lg:flex lg:items-center gap-1.5 lg:shrink-0">
+              <select
+                data-testid="review-depth-select"
+                value={depthPreset}
+                disabled={analyzing}
+                onChange={(e) => setDepthPreset(e.target.value as ReviewDepthPreset)}
+                className="h-7 lg:h-auto w-full lg:w-auto min-w-0 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 px-2 py-0.5 lg:py-1 text-xs"
+              >
+                <option value="fast">{t.review.depthPresets.fast}</option>
+                <option value="standard">{t.review.depthPresets.standard}</option>
+                <option value="deep">{t.review.depthPresets.deep}</option>
+              </select>
+              <button
+                type="button"
+                disabled={analyzing}
+                onClick={() => startAnalysis(depthPreset)}
+                className="h-7 lg:h-auto inline-flex items-center justify-center gap-1 px-2 lg:px-2.5 py-0.5 lg:py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                {t.review.reanalyze}
+              </button>
+            </div>
+          )}
 
           <div className="flex items-center justify-between gap-1.5 min-w-0 lg:flex-1">
             <div className="flex items-center gap-1.5 min-w-0 overflow-hidden">
@@ -1246,6 +1327,21 @@ export function ReviewView({ game, onGameUpdated }: ReviewViewProps) {
             </div>
 
             <div className="flex items-center gap-1 shrink-0">
+              {!readOnlyShared && user && (
+                <button
+                  type="button"
+                  data-testid="share-review-btn"
+                  disabled={!review || shareBusy}
+                  onClick={() => void handleShareReview()}
+                  title={t.review.shareBtn}
+                  className="h-7 lg:h-auto inline-flex items-center gap-1 px-2 py-0.5 lg:py-1 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-40 text-xs font-medium cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">
+                    {shareCopied ? t.review.sharedCopied : t.review.shareBtn}
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
                 data-testid="export-annotated-pgn-btn"
