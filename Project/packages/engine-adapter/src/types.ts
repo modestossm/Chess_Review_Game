@@ -59,4 +59,7 @@ export interface BotProfile {
   movetimeMs: number;
   multiPv: number;
   temperatureCp?: number;
+  mistakeChance?: number;
+  blunderChance?: number;
+  mateSpotChance?: number;
 }

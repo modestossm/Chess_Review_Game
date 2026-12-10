@@ -12,9 +12,12 @@ export const BOT_PROFILES: BotProfile[] = [
     tierKey: 'beginner',
     strategy: 'multipv-sample',
     depth: 1,
-    movetimeMs: 100,
-    multiPv: 8,
-    temperatureCp: 900,
+    movetimeMs: 150,
+    multiPv: 20,
+    temperatureCp: 850,
+    mistakeChance: 0.25,
+    blunderChance: 0.5,
+    mateSpotChance: 0.2,
   },
   {
     id: 'bot-200',
@@ -22,9 +25,12 @@ export const BOT_PROFILES: BotProfile[] = [
     tierKey: 'beginner',
     strategy: 'multipv-sample',
     depth: 1,
-    movetimeMs: 110,
-    multiPv: 7,
-    temperatureCp: 620,
+    movetimeMs: 150,
+    multiPv: 18,
+    temperatureCp: 600,
+    mistakeChance: 0.28,
+    blunderChance: 0.4,
+    mateSpotChance: 0.35,
   },
   {
     id: 'bot-400',
@@ -32,49 +38,64 @@ export const BOT_PROFILES: BotProfile[] = [
     tierKey: 'beginner',
     strategy: 'multipv-sample',
     depth: 1,
-    movetimeMs: 120,
-    multiPv: 5,
-    temperatureCp: 380,
+    movetimeMs: 160,
+    multiPv: 16,
+    temperatureCp: 400,
+    mistakeChance: 0.3,
+    blunderChance: 0.28,
+    mateSpotChance: 0.5,
   },
   {
     id: 'bot-600',
     elo: 600,
     tierKey: 'beginner',
     strategy: 'multipv-sample',
-    depth: 2,
-    movetimeMs: 140,
-    multiPv: 5,
-    temperatureCp: 260,
+    depth: 1,
+    movetimeMs: 180,
+    multiPv: 14,
+    temperatureCp: 280,
+    mistakeChance: 0.28,
+    blunderChance: 0.2,
+    mateSpotChance: 0.62,
   },
   {
     id: 'bot-800',
     elo: 800,
     tierKey: 'beginner',
     strategy: 'multipv-sample',
-    depth: 3,
-    movetimeMs: 160,
-    multiPv: 4,
-    temperatureCp: 170,
+    depth: 2,
+    movetimeMs: 200,
+    multiPv: 12,
+    temperatureCp: 210,
+    mistakeChance: 0.26,
+    blunderChance: 0.13,
+    mateSpotChance: 0.72,
   },
   {
     id: 'bot-1000',
     elo: 1000,
     tierKey: 'casual',
     strategy: 'multipv-sample',
-    depth: 4,
-    movetimeMs: 200,
-    multiPv: 4,
-    temperatureCp: 110,
+    depth: 2,
+    movetimeMs: 220,
+    multiPv: 10,
+    temperatureCp: 150,
+    mistakeChance: 0.22,
+    blunderChance: 0.07,
+    mateSpotChance: 0.82,
   },
   {
     id: 'bot-1200',
     elo: 1200,
     tierKey: 'casual',
     strategy: 'multipv-sample',
-    depth: 5,
+    depth: 3,
     movetimeMs: 240,
-    multiPv: 3,
-    temperatureCp: 65,
+    multiPv: 8,
+    temperatureCp: 100,
+    mistakeChance: 0.16,
+    blunderChance: 0.03,
+    mateSpotChance: 0.9,
   },
   {
     id: 'bot-1400',
@@ -158,9 +179,59 @@ function scoreToMoverCentipawns(score: NormalizedScore, sideToMove: SideToMove):
   return score.value * sign;
 }
 
+interface ScoredCandidate {
+  line: EngineLine;
+  cp: number;
+  loss: number;
+}
+
+function pickUniformLine(pool: ScoredCandidate[], rng: () => number): string | null {
+  if (pool.length === 0) {
+    return null;
+  }
+  const idx = Math.min(pool.length - 1, Math.max(0, Math.floor(rng() * pool.length)));
+  return pool[idx]?.line.bestMove ?? null;
+}
+
+function pickWeightedLine(
+  pool: ScoredCandidate[],
+  temp: number,
+  rng: () => number,
+): string | null {
+  if (pool.length === 0) {
+    return null;
+  }
+  const bestPoolCp = pool[0]!.cp;
+  const weights = pool.map((c) => Math.exp(-Math.max(0, bestPoolCp - c.cp) / temp));
+  const totalWeight = weights.reduce((acc, w) => acc + w, 0);
+  if (totalWeight <= 0) {
+    return pool[0]?.line.bestMove ?? null;
+  }
+
+  let pick = rng() * totalWeight;
+  for (let i = 0; i < pool.length; i += 1) {
+    pick -= weights[i] ?? 0;
+    if (pick <= 0) {
+      return pool[i]!.line.bestMove;
+    }
+  }
+  return pool[pool.length - 1]?.line.bestMove ?? pool[0]?.line.bestMove ?? null;
+}
+
+function withoutSelfMateIfPossible(
+  pool: ScoredCandidate[],
+  elo: number,
+): ScoredCandidate[] {
+  if (elo < 600 || pool.length === 0) {
+    return pool;
+  }
+  const safe = pool.filter((c) => c.cp > -9900);
+  return safe.length > 0 ? safe : pool;
+}
+
 /**
- * Selects a move from MultiPV candidate lines using temperature-weighted sampling
- * so lower-Elo bots make realistic inaccuracies/blunders while preferring stronger moves as Elo rises.
+ * Selects a move from MultiPV candidate lines using Elo-calibrated blunder/mistake rolls
+ * and temperature-weighted sampling so lower-Elo bots play realistically for their rating.
  */
 export function selectBotMoveFromLines(
   lines: EngineLine[],
@@ -172,42 +243,69 @@ export function selectBotMoveFromLines(
     return null;
   }
 
-  const sorted = [...lines].sort((a, b) => {
-    const aCp = scoreToMoverCentipawns(a.score, sideToMove);
-    const bCp = scoreToMoverCentipawns(b.score, sideToMove);
-    return bCp - aCp;
-  });
+  const sortedByCp = lines
+    .map((line) => ({ line, cp: scoreToMoverCentipawns(line.score, sideToMove) }))
+    .sort((a, b) => b.cp - a.cp);
 
-  if (profile.strategy !== 'multipv-sample' || sorted.length === 1) {
-    return sorted[0]?.bestMove ?? null;
+  if (profile.strategy !== 'multipv-sample' || sortedByCp.length === 1) {
+    return sortedByCp[0]?.line.bestMove ?? null;
   }
 
-  const bestCp = scoreToMoverCentipawns(sorted[0]!.score, sideToMove);
+  const bestCp = sortedByCp[0]!.cp;
+  const candidates: ScoredCandidate[] = sortedByCp.map((item) => ({
+    ...item,
+    loss: Math.max(0, bestCp - item.cp),
+  }));
+
+  const mateSpotChance = profile.mateSpotChance ?? (profile.elo >= 800 ? 0.85 : 0.4);
+  if (bestCp >= 9900 && rng() < mateSpotChance) {
+    return candidates[0]!.line.bestMove;
+  }
+
   const temp = Math.max(25, profile.temperatureCp ?? 120);
+  const blunderChance = profile.blunderChance ?? 0;
+  const mistakeChance = profile.mistakeChance ?? 0;
+  const roll = rng();
 
-  // If there is a forced mate-in-1/2 on the board and Elo >= 800, usually spot it.
-  if (bestCp >= 9900 && profile.elo >= 800 && rng() < 0.85) {
-    return sorted[0]!.bestMove;
+  if (roll < blunderChance) {
+    const severePool = withoutSelfMateIfPossible(
+      candidates.filter((c) => c.loss >= 200),
+      profile.elo,
+    );
+    const moderatePool =
+      severePool.length > 0
+        ? severePool
+        : withoutSelfMateIfPossible(
+            candidates.filter((c) => c.loss >= 60),
+            profile.elo,
+          );
+    const blunderPool =
+      moderatePool.length > 0
+        ? moderatePool
+        : candidates.slice(Math.max(1, Math.floor(candidates.length / 2)));
+    return pickUniformLine(blunderPool, rng);
   }
 
-  const weights = sorted.map((line) => {
-    const cp = scoreToMoverCentipawns(line.score, sideToMove);
-    const loss = Math.max(0, bestCp - cp);
-    return Math.exp(-loss / temp);
-  });
-
-  const totalWeight = weights.reduce((acc, w) => acc + w, 0);
-  if (totalWeight <= 0) {
-    return sorted[0]?.bestMove ?? null;
-  }
-
-  let pick = rng() * totalWeight;
-  for (let i = 0; i < sorted.length; i += 1) {
-    pick -= weights[i] ?? 0;
-    if (pick <= 0) {
-      return sorted[i]!.bestMove;
+  if (roll < blunderChance + mistakeChance) {
+    const primaryMistakes = withoutSelfMateIfPossible(
+      candidates.filter((c) => c.loss >= 60 && c.loss <= 240),
+      profile.elo,
+    );
+    if (primaryMistakes.length > 0) {
+      return pickUniformLine(primaryMistakes, rng);
     }
+
+    const widenedMistakes = withoutSelfMateIfPossible(
+      candidates.filter((c) => c.loss >= 35 && c.loss < 350),
+      profile.elo,
+    );
+    if (widenedMistakes.length > 0) {
+      return pickUniformLine(widenedMistakes, rng);
+    }
+
+    const nonBest = candidates.slice(1);
+    return pickWeightedLine(nonBest.length > 0 ? nonBest : candidates, temp, rng);
   }
 
-  return sorted[sorted.length - 1]?.bestMove ?? sorted[0]?.bestMove ?? null;
+  return pickWeightedLine(candidates, temp, rng);
 }

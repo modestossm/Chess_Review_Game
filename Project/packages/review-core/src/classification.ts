@@ -1,5 +1,6 @@
 import { Chess } from 'chess.js';
-import type { MoveRecord, PieceType } from '@chess/chess-core';
+import type { Color, MoveRecord, PieceType } from '@chess/chess-core';
+import type { NormalizedScore } from '@chess/engine-adapter';
 
 export type MoveCategory =
   | 'brilliant'
@@ -29,6 +30,7 @@ export const MOVE_CATEGORY_ORDER: readonly MoveCategory[] = [
 ];
 
 export const CLASSIFICATION_THRESHOLDS = {
+  version: '2.0.0',
   bestMaxWinLoss: 0.5,
   excellentMaxWinLoss: 2.0,
   goodMaxWinLoss: 5.0,
@@ -119,11 +121,23 @@ export interface ClassifyMoveParams {
   secondBestWin?: number | null;
   prevOpponentWinLoss?: number;
   isSacrifice?: boolean;
+  isBook?: boolean;
+  evalBefore?: NormalizedScore;
+  evalAfter?: NormalizedScore;
+  mover?: Color;
+}
+
+function getMoverMate(score: NormalizedScore | undefined, mover: Color | undefined): number | null {
+  if (!score || score.type !== 'mate') {
+    return null;
+  }
+  return mover === 'b' ? -score.value : score.value;
 }
 
 /**
- * Classifies a move into one of 10 standard review categories based on win% delta,
- * best-move alignment, multi-PV gap, opponent error capitalization, and material sacrifice.
+ * Classifies a move into one of 10 standard review categories based on opening book membership,
+ * forced mate preservation, win% delta, best-move alignment, multi-PV gap, opponent error
+ * capitalization, and material sacrifice.
  */
 export function classifyMove({
   winBefore,
@@ -133,8 +147,43 @@ export function classifyMove({
   secondBestWin = null,
   prevOpponentWinLoss = 0,
   isSacrifice = false,
+  isBook = false,
+  evalBefore,
+  evalAfter,
+  mover,
 }: ClassifyMoveParams): MoveCategory {
+  if (isBook) {
+    return 'book';
+  }
+
   const isNearBest = playedBestMove || winLoss <= CLASSIFICATION_THRESHOLDS.bestMaxWinLoss;
+  const moverMateBefore = getMoverMate(evalBefore, mover);
+  const moverMateAfter = getMoverMate(evalAfter, mover);
+
+  // Forced mate preservation & lost mate detection
+  if (moverMateBefore !== null && moverMateBefore > 0) {
+    if (moverMateAfter !== null && moverMateAfter > 0) {
+      return playedBestMove ? 'best' : 'good';
+    }
+    if ((moverMateAfter === null || moverMateAfter <= 0) && winAfter < 95) {
+      return winAfter >= 65 ? 'miss' : 'blunder';
+    }
+  }
+
+  // Already completely winning or completely lost positions: avoid punishing irrelevant moves
+  if (winBefore >= 97 && winAfter >= 96) {
+    if (isNearBest) return 'best';
+    if (winLoss <= CLASSIFICATION_THRESHOLDS.excellentMaxWinLoss) return 'excellent';
+    return 'good';
+  }
+
+  const walkedIntoImmediateMate =
+    moverMateBefore === null && moverMateAfter !== null && moverMateAfter < 0;
+  if (winBefore <= 3 && winAfter <= 3 && !walkedIntoImmediateMate) {
+    if (isNearBest) return 'best';
+    if (winLoss <= CLASSIFICATION_THRESHOLDS.excellentMaxWinLoss) return 'excellent';
+    return 'good';
+  }
 
   if (
     isSacrifice &&

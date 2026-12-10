@@ -1,5 +1,5 @@
 import { Chess } from 'chess.js';
-import { detectGameOver, type Color, type MoveRecord } from '@chess/chess-core';
+import { INITIAL_FEN, detectGameOver, type Color, type MoveRecord } from '@chess/chess-core';
 import type { NormalizedScore, PositionAnalysis } from '@chess/engine-adapter';
 import {
   computeMoveAccuracy,
@@ -14,6 +14,19 @@ import {
   type CategoryCounts,
   type MoveCategory,
 } from './classification.js';
+import {
+  convertUciPvToSan,
+  extractTacticalFacts,
+  type TacticalFact,
+} from './explanations.js';
+import { detectOpening, type OpeningInfo } from './openings.js';
+import {
+  classifyGamePhases,
+  computePhaseAccuracies,
+  estimateGameRating,
+  type GamePhase,
+  type PhaseAccuracies,
+} from './phases.js';
 
 export interface ReviewedMove {
   ply: number;
@@ -24,6 +37,11 @@ export interface ReviewedMove {
   fenBefore: string;
   fenAfter: string;
   bestMoveUci: string | null;
+  bestMoveSan?: string | null;
+  pvUci?: string[];
+  pvSan?: string[];
+  secondBestUci?: string | null;
+  secondBestWin?: number | null;
   evalBefore: NormalizedScore;
   evalAfter: NormalizedScore;
   winBefore: number;
@@ -31,6 +49,8 @@ export interface ReviewedMove {
   winLoss: number;
   accuracy: number;
   category?: MoveCategory;
+  phase?: GamePhase;
+  tacticalFacts?: TacticalFact[];
 }
 
 export interface EvalPoint {
@@ -43,9 +63,17 @@ export interface EvalPoint {
 
 export interface BasicGameReview {
   depth: number;
+  multiPv?: number;
   analyzedAt: string;
   accuracyWhite: number;
   accuracyBlack: number;
+  opening?: OpeningInfo | null;
+  phaseAccuracyWhite?: PhaseAccuracies;
+  phaseAccuracyBlack?: PhaseAccuracies;
+  estimatedRatingWhite?: number;
+  estimatedRatingBlack?: number;
+  keyMomentPlies?: number[];
+  turningPointPly?: number | null;
   summaryWhite?: CategoryCounts;
   summaryBlack?: CategoryCounts;
   moves: ReviewedMove[];
@@ -53,6 +81,13 @@ export interface BasicGameReview {
   worstMovesAll: ReviewedMove[];
   worstMovesWhite: ReviewedMove[];
   worstMovesBlack: ReviewedMove[];
+}
+
+export interface BuildReviewOptions {
+  startingFen?: string;
+  whiteElo?: number;
+  blackElo?: number;
+  multiPv?: number;
 }
 
 /**
@@ -76,32 +111,46 @@ function getAnalysisScore(analysis: PositionAnalysis | undefined): NormalizedSco
 
 function pickWorstThree(moves: ReviewedMove[]): ReviewedMove[] {
   return [...moves]
-    .filter((m) => m.winLoss > 0.5)
+    .filter((m) => m.category !== 'book' && m.winLoss > 0.5)
     .sort((a, b) => b.winLoss - a.winLoss)
     .slice(0, 3);
 }
 
 function averageAccuracy(moves: ReviewedMove[]): number {
-  if (moves.length === 0) {
+  const scored = moves.filter((m) => m.category !== 'book');
+  if (scored.length === 0) {
     return 100;
   }
-  const sum = moves.reduce((acc, m) => acc + m.accuracy, 0);
-  return Math.round((sum / moves.length) * 10) / 10;
+  const sum = scored.reduce((acc, m) => acc + m.accuracy, 0);
+  return Math.round((sum / scored.length) * 10) / 10;
 }
 
+const KEY_MOMENT_CATEGORIES = new Set<MoveCategory>([
+  'brilliant',
+  'great',
+  'miss',
+  'mistake',
+  'blunder',
+]);
+
 /**
- * Builds the Stage 1 basic game review from `N` played moves and `N + 1` position evaluations.
+ * Builds the Stage 2 full game review from `N` played moves and `N + 1` position evaluations.
  */
 export function buildBasicGameReview(
   moves: MoveRecord[],
   positionAnalyses: PositionAnalysis[],
   depth: number,
+  options: BuildReviewOptions = {},
 ): BasicGameReview {
   if (positionAnalyses.length < moves.length + 1) {
     throw new Error(
       `Expected at least ${moves.length + 1} position analyses, got ${positionAnalyses.length}`,
     );
   }
+
+  const startingFen = options.startingFen ?? INITIAL_FEN;
+  const { opening, bookPlies } = detectOpening(moves, startingFen);
+  const phases = classifyGamePhases(moves, bookPlies);
 
   const initialScore = getAnalysisScore(positionAnalyses[0]);
   const evalGraph: EvalPoint[] = [
@@ -115,6 +164,8 @@ export function buildBasicGameReview(
   ];
 
   const reviewedMoves: ReviewedMove[] = [];
+  let turningPointPly: number | null = null;
+  let largestSwing = 0;
 
   for (let i = 0; i < moves.length; i += 1) {
     const move = moves[i]!;
@@ -129,12 +180,26 @@ export function buildBasicGameReview(
     const winLoss = Math.max(0, Math.round((winBefore - winAfter) * 10) / 10);
     const accuracy = computeMoveAccuracy(winBefore, winAfter);
 
-    const bestMoveUci = beforeAnalysis?.bestMove ?? null;
-    const secondLine = beforeAnalysis?.lines.find((line) => line.multipv === 2);
-    const secondBestWin = secondLine
-      ? scoreToMoverWinPercent(secondLine.score, move.color)
+    const topLine =
+      beforeAnalysis?.lines.find((line) => line.multipv === 1) ?? beforeAnalysis?.lines[0];
+    const bestMoveUci = beforeAnalysis?.bestMove ?? topLine?.bestMove ?? null;
+    const rawPv = topLine?.pv && topLine.pv.length > 0 ? topLine.pv : bestMoveUci ? [bestMoveUci] : [];
+    const pvUci = rawPv.slice(0, 8);
+    const pvSan = convertUciPvToSan(move.fenBefore, pvUci, 8);
+    const bestMoveSan = bestMoveUci
+      ? (convertUciPvToSan(move.fenBefore, [bestMoveUci], 1)[0] ?? null)
       : null;
-    const prevOpponentWinLoss = i > 0 ? reviewedMoves[i - 1]?.winLoss ?? 0 : 0;
+
+    const secondLine = beforeAnalysis?.lines.find((line) => line.multipv === 2);
+    const secondBestUci = secondLine?.bestMove ?? secondLine?.pv?.[0] ?? null;
+    const secondBestWin = secondLine
+      ? Math.round(scoreToMoverWinPercent(secondLine.score, move.color) * 10) / 10
+      : null;
+
+    const prevOpponentWinLoss = i > 0 ? (reviewedMoves[i - 1]?.winLoss ?? 0) : 0;
+    const isBook = bookPlies.has(move.ply);
+    const isSacrifice = isBook ? false : isMaterialSacrifice(move);
+
     const category = classifyMove({
       winBefore,
       winAfter,
@@ -142,7 +207,25 @@ export function buildBasicGameReview(
       playedBestMove: Boolean(bestMoveUci && move.uci === bestMoveUci),
       secondBestWin,
       prevOpponentWinLoss,
-      isSacrifice: isMaterialSacrifice(move),
+      isSacrifice,
+      isBook,
+      evalBefore,
+      evalAfter,
+      mover: move.color,
+    });
+
+    const afterBestReplyUci =
+      afterAnalysis?.bestMove ?? afterAnalysis?.lines[0]?.bestMove ?? null;
+
+    const tacticalFacts = extractTacticalFacts(move, {
+      category,
+      evalBefore,
+      evalAfter,
+      bestMoveUci,
+      afterBestReplyUci,
+      isSacrifice,
+      secondBestWin,
+      winBefore,
     });
 
     const reviewed: ReviewedMove = {
@@ -154,6 +237,11 @@ export function buildBasicGameReview(
       fenBefore: move.fenBefore,
       fenAfter: move.fenAfter,
       bestMoveUci,
+      bestMoveSan,
+      pvUci,
+      pvSan,
+      secondBestUci,
+      secondBestWin,
       evalBefore,
       evalAfter,
       winBefore: Math.round(winBefore * 10) / 10,
@@ -161,27 +249,52 @@ export function buildBasicGameReview(
       winLoss,
       accuracy,
       category,
+      phase: phases[i] ?? 'middlegame',
+      tacticalFacts,
     };
 
     reviewedMoves.push(reviewed);
+
+    const whiteWinAfter = Math.round(scoreToWhiteWinPercent(evalAfter) * 10) / 10;
+    const prevWhiteWin = evalGraph[evalGraph.length - 1]?.whiteWinPercent ?? 50;
+    const swing = Math.abs(whiteWinAfter - prevWhiteWin);
+    if (swing >= 12 && swing > largestSwing) {
+      largestSwing = swing;
+      turningPointPly = move.ply;
+    }
+
     evalGraph.push({
       ply: move.ply,
       label: `${move.moveNumber}${move.color === 'w' ? '.' : '...'} ${move.san}`,
       evalCp: scoreToEvalBarCp(evalAfter),
-      whiteWinPercent: Math.round(scoreToWhiteWinPercent(evalAfter) * 10) / 10,
+      whiteWinPercent: whiteWinAfter,
       score: evalAfter,
     });
   }
 
   const whiteMoves = reviewedMoves.filter((m) => m.color === 'w');
   const blackMoves = reviewedMoves.filter((m) => m.color === 'b');
+  const accuracyWhite = averageAccuracy(whiteMoves);
+  const accuracyBlack = averageAccuracy(blackMoves);
   const { white: summaryWhite, black: summaryBlack } = computeCategorySummaries(reviewedMoves);
+
+  const keyMomentPlies = reviewedMoves
+    .filter((m) => m.category && KEY_MOMENT_CATEGORIES.has(m.category))
+    .map((m) => m.ply);
 
   return {
     depth,
+    multiPv: options.multiPv ?? 2,
     analyzedAt: new Date().toISOString(),
-    accuracyWhite: averageAccuracy(whiteMoves),
-    accuracyBlack: averageAccuracy(blackMoves),
+    accuracyWhite,
+    accuracyBlack,
+    opening,
+    phaseAccuracyWhite: computePhaseAccuracies(whiteMoves),
+    phaseAccuracyBlack: computePhaseAccuracies(blackMoves),
+    estimatedRatingWhite: estimateGameRating(accuracyWhite, options.blackElo),
+    estimatedRatingBlack: estimateGameRating(accuracyBlack, options.whiteElo),
+    keyMomentPlies,
+    turningPointPly,
     summaryWhite,
     summaryBlack,
     moves: reviewedMoves,
@@ -201,7 +314,7 @@ function computeCategorySummaries(moves: ReviewedMove[]): {
 
   for (let i = 0; i < moves.length; i += 1) {
     const move = moves[i]!;
-    const prevOpponentWinLoss = i > 0 ? moves[i - 1]?.winLoss ?? 0 : 0;
+    const prevOpponentWinLoss = i > 0 ? (moves[i - 1]?.winLoss ?? 0) : 0;
     const category =
       move.category ??
       classifyMove({
@@ -210,6 +323,9 @@ function computeCategorySummaries(moves: ReviewedMove[]): {
         winLoss: move.winLoss,
         playedBestMove: Boolean(move.bestMoveUci && move.uci === move.bestMoveUci),
         prevOpponentWinLoss,
+        evalBefore: move.evalBefore,
+        evalAfter: move.evalAfter,
+        mover: move.color,
       });
 
     if (move.color === 'w') {

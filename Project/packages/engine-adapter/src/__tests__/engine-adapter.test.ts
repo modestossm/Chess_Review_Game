@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getBotProfileById, selectBotMoveFromLines } from '../botProfiles.js';
+import { BOT_PROFILES, getBotProfileById, selectBotMoveFromLines } from '../botProfiles.js';
 import type { EngineLine, UciTransport } from '../types.js';
 import { EngineAbortedError, UciEngine } from '../uciEngine.js';
 import { parseBestMoveLine, parseUciInfoLine } from '../uciParser.js';
@@ -75,6 +75,100 @@ describe('botProfiles and sampling', () => {
     expect(getBotProfileById('bot-200').elo).toBe(200);
     expect(getBotProfileById('bot-2800')).toMatchObject({ elo: 2800, strategy: 'full' });
     expect(getBotProfileById('unknown-bot').id).toBe('bot-800');
+  });
+
+  it('calibrates low-Elo profiles (100-1200) monotonically', () => {
+    const lowElo = BOT_PROFILES.filter((p) => p.elo <= 1200);
+    expect(lowElo.map((p) => p.elo)).toEqual([100, 200, 400, 600, 800, 1000, 1200]);
+
+    for (let i = 1; i < lowElo.length; i += 1) {
+      const prev = lowElo[i - 1]!;
+      const curr = lowElo[i]!;
+      expect(curr.multiPv).toBeLessThan(prev.multiPv);
+      expect(curr.temperatureCp!).toBeLessThan(prev.temperatureCp!);
+      expect(curr.blunderChance!).toBeLessThan(prev.blunderChance!);
+      expect(curr.mateSpotChance!).toBeGreaterThan(prev.mateSpotChance!);
+    }
+  });
+
+  it('produces realistic blunders, mistakes, and decreasing cp loss as Elo rises', () => {
+    const candidates: EngineLine[] = [
+      { multipv: 1, depth: 2, score: { type: 'cp', value: 120 }, pv: ['e2e4'], bestMove: 'e2e4' },
+      { multipv: 2, depth: 2, score: { type: 'cp', value: 105 }, pv: ['d2d4'], bestMove: 'd2d4' },
+      { multipv: 3, depth: 2, score: { type: 'cp', value: 70 }, pv: ['g1f3'], bestMove: 'g1f3' },
+      { multipv: 4, depth: 2, score: { type: 'cp', value: 10 }, pv: ['c2c4'], bestMove: 'c2c4' }, // loss 110 (mistake)
+      { multipv: 5, depth: 2, score: { type: 'cp', value: -50 }, pv: ['b1c3'], bestMove: 'b1c3' }, // loss 170 (mistake)
+      { multipv: 6, depth: 2, score: { type: 'cp', value: -230 }, pv: ['g2g4'], bestMove: 'g2g4' }, // loss 350 (blunder)
+      { multipv: 7, depth: 2, score: { type: 'cp', value: -380 }, pv: ['h2h4'], bestMove: 'h2h4' }, // loss 500 (blunder)
+      { multipv: 8, depth: 2, score: { type: 'mate', value: -1 }, pv: ['f2f3'], bestMove: 'f2f3' }, // self-mate
+    ];
+
+    const bot800 = getBotProfileById('bot-800');
+    // Blunder roll (0.05 < blunderChance 0.13) picks a severe blunder while avoiding self-mate
+    const blunderPick = selectBotMoveFromLines(candidates, 'w', bot800, () => 0.05);
+    expect(['g2g4', 'h2h4']).toContain(blunderPick);
+
+    // Mistake roll (0.20 in [0.13, 0.39)) picks from the 60-240 cp mistake band
+    const mistakePick = selectBotMoveFromLines(candidates, 'w', bot800, () => 0.2);
+    expect(['c2c4', 'b1c3']).toContain(mistakePick);
+
+    // Deterministic seeded LCG Monte Carlo comparison across Elo presets
+    const cpLossByMove = new Map<string, number>([
+      ['e2e4', 0],
+      ['d2d4', 15],
+      ['g1f3', 50],
+      ['c2c4', 110],
+      ['b1c3', 170],
+      ['g2g4', 350],
+      ['h2h4', 500],
+      ['f2f3', 2000],
+    ]);
+
+    const avgLossFor = (botId: string) => {
+      const profile = getBotProfileById(botId);
+      let seed = 1337;
+      const seededRng = () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 4294967296;
+      };
+      let totalLoss = 0;
+      const samples = 400;
+      for (let i = 0; i < samples; i += 1) {
+        const chosen = selectBotMoveFromLines(candidates, 'w', profile, seededRng);
+        totalLoss += cpLossByMove.get(chosen ?? 'e2e4') ?? 0;
+      }
+      return totalLoss / samples;
+    };
+
+    const loss100 = avgLossFor('bot-100');
+    const loss400 = avgLossFor('bot-400');
+    const loss800 = avgLossFor('bot-800');
+    const loss1200 = avgLossFor('bot-1200');
+    const loss1600 = avgLossFor('bot-1600');
+
+    expect(loss100).toBeGreaterThan(loss400);
+    expect(loss400).toBeGreaterThan(loss800);
+    expect(loss800).toBeGreaterThan(loss1200);
+    expect(loss1200).toBeGreaterThan(loss1600);
+    expect(loss1600).toBe(0);
+  });
+
+  it('respects Elo mateSpotChance on forced mate positions', () => {
+    const mateLines: EngineLine[] = [
+      { multipv: 1, depth: 2, score: { type: 'mate', value: 1 }, pv: ['d8h4'], bestMove: 'd8h4' },
+      { multipv: 2, depth: 2, score: { type: 'cp', value: 50 }, pv: ['e7e5'], bestMove: 'e7e5' },
+      { multipv: 3, depth: 2, score: { type: 'cp', value: -260 }, pv: ['a7a6'], bestMove: 'a7a6' },
+    ];
+
+    const bot100 = getBotProfileById('bot-100');
+    // rng returns 0.35 (> mateSpotChance 0.20) -> misses mate and picks a non-mate move
+    const bot100Pick = selectBotMoveFromLines(mateLines, 'w', bot100, () => 0.35);
+    expect(bot100Pick).not.toBe('d8h4');
+    expect(['e7e5', 'a7a6']).toContain(bot100Pick);
+
+    const bot1200 = getBotProfileById('bot-1200');
+    // rng returns 0.35 (< mateSpotChance 0.90) -> spots forced mate
+    expect(selectBotMoveFromLines(mateLines, 'w', bot1200, () => 0.35)).toBe('d8h4');
   });
 });
 

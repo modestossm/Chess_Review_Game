@@ -38,7 +38,7 @@ describe('buildBasicGameReview', () => {
       { type: 'cp' as const, value: 30 }, // 2... Nc6 (0 loss)
       { type: 'cp' as const, value: 30 }, // 3. Bc4 (0 loss)
       { type: 'cp' as const, value: 180 }, // 3... Nd4 (black loses)
-      { type: 'cp' as const, value: -120 }, // 4. Nxe5? (white blunders)
+      { type: 'cp' as const, value: -20 }, // 4. Nxe5? (white blunders)
       { type: 'cp' as const, value: 400 }, // 4... Qg5?? (black blunders badly)
     ];
 
@@ -67,7 +67,8 @@ describe('buildBasicGameReview', () => {
       value: 190,
     });
     expect(retryBest.outcome).toBe('best');
-    expect(review.moves[0]?.category).toBe('best');
+    expect(review.opening?.eco).toBe('C50');
+    expect(review.moves[0]?.category).toBe('book');
     expect(review.worstMovesAll[0]?.category).toBe('blunder');
     expect(review.summaryWhite).toBeDefined();
     expect(review.summaryBlack?.blunder).toBeGreaterThanOrEqual(1);
