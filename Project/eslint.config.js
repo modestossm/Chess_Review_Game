@@ -3,6 +3,44 @@ import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
 import reactRefresh from 'eslint-plugin-react-refresh';
 
+const serverModules = [
+  'identity',
+  'games',
+  'review',
+  'realtime',
+  'ai',
+  'billing',
+  'ranking',
+];
+
+const serverModuleBoundaryConfigs = serverModules.map((mod) => {
+  const siblings = serverModules.filter((other) => other !== mod);
+  const restrictedPatterns = siblings.flatMap((other) => [
+    `../${other}/*`,
+    `../${other}/**`,
+    `!../${other}/index.js`,
+    `!../${other}/index.ts`,
+    `**/modules/${other}/schema*`,
+  ]);
+  return {
+    files: [`apps/server/src/modules/${mod}/**/*.ts`],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: restrictedPatterns,
+              message:
+                'Server modules may only communicate through sibling public index interfaces or internal events, never direct internal/schema imports.',
+            },
+          ],
+        },
+      ],
+    },
+  };
+});
+
 export default tseslint.config(
   {
     ignores: [
@@ -12,6 +50,7 @@ export default tseslint.config(
       'apps/web/src/generated/**',
       'apps/web/playwright-report/**',
       'apps/web/test-results/**',
+      'apps/server/drizzle/**',
       'coverage/**',
     ],
   },
@@ -50,4 +89,5 @@ export default tseslint.config(
       ],
     },
   },
+  ...serverModuleBoundaryConfigs,
 );
