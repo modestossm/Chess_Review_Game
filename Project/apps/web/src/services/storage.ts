@@ -21,11 +21,24 @@ export interface StoredGame {
   review?: BasicGameReview;
 }
 
+export interface CachedAiExplanation {
+  key: string;
+  text: string;
+  model: string;
+  provider: string;
+  engineEval: string;
+  createdAt: string;
+}
+
 interface ChessReviewDb extends DBSchema {
   games: {
     key: string;
     value: StoredGame;
     indexes: { 'by-created': string };
+  };
+  aiCache: {
+    key: string;
+    value: CachedAiExplanation;
   };
 }
 
@@ -33,11 +46,14 @@ let dbPromise: Promise<IDBPDatabase<ChessReviewDb>> | null = null;
 
 function getDb(): Promise<IDBPDatabase<ChessReviewDb>> {
   if (!dbPromise) {
-    dbPromise = openDB<ChessReviewDb>('chess-review-game', 1, {
+    dbPromise = openDB<ChessReviewDb>('chess-review-game', 2, {
       upgrade(db) {
         if (!db.objectStoreNames.contains('games')) {
           const store = db.createObjectStore('games', { keyPath: 'id' });
           store.createIndex('by-created', 'createdAt');
+        }
+        if (!db.objectStoreNames.contains('aiCache')) {
+          db.createObjectStore('aiCache', { keyPath: 'key' });
         }
       },
     });
@@ -73,4 +89,21 @@ export async function updateGameReview(id: string, review: BasicGameReview): Pro
 export async function deleteGame(id: string): Promise<void> {
   const db = await getDb();
   await db.delete('games', id);
+}
+
+export async function getCachedAiExplanation(
+  key: string,
+): Promise<CachedAiExplanation | undefined> {
+  const db = await getDb();
+  return db.get('aiCache', key);
+}
+
+export async function saveCachedAiExplanation(entry: CachedAiExplanation): Promise<void> {
+  const db = await getDb();
+  await db.put('aiCache', entry);
+}
+
+export async function clearAiExplanationCache(): Promise<void> {
+  const db = await getDb();
+  await db.clear('aiCache');
 }

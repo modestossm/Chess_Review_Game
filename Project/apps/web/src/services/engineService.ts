@@ -92,6 +92,26 @@ export async function analyzeSinglePosition(
 }
 
 /**
+ * Depth & MultiPV presets for Stage 2 game review.
+ */
+export type ReviewDepthPreset = 'fast' | 'standard' | 'deep';
+
+export const REVIEW_DEPTH_PRESETS: Record<
+  ReviewDepthPreset,
+  { depth: number; multiPv: number }
+> = {
+  fast: { depth: 8, multiPv: 2 },
+  standard: { depth: 12, multiPv: 2 },
+  deep: { depth: 16, multiPv: 3 },
+};
+
+export function depthToPreset(depth: number): ReviewDepthPreset {
+  if (depth >= 15) return 'deep';
+  if (depth >= 11) return 'standard';
+  return 'fast';
+}
+
+/**
  * Runs background position-by-position Stockfish analysis for a game without blocking the UI thread.
  */
 export async function runBasicGameReview(
@@ -99,11 +119,15 @@ export async function runBasicGameReview(
   startingFen: string = INITIAL_FEN,
   options: {
     depth?: number;
+    multiPv?: number;
+    whiteElo?: number;
+    blackElo?: number;
     onProgress?: (done: number, total: number) => void;
     signal?: AbortSignal;
   } = {},
 ): Promise<BasicGameReview> {
   const depth = options.depth ?? 10;
+  const multiPv = options.multiPv ?? 2;
   const fens: string[] = [startingFen, ...moves.map((m) => m.fenAfter)];
   const total = fens.length;
   const analyses: PositionAnalysis[] = [];
@@ -115,7 +139,7 @@ export async function runBasicGameReview(
     const fen = fens[i]!;
     const analysis = await analyzeSinglePosition(fen, {
       depth,
-      multiPv: 2,
+      multiPv,
       signal: options.signal,
     });
     analyses.push(analysis);
@@ -124,5 +148,10 @@ export async function runBasicGameReview(
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
 
-  return buildBasicGameReview(moves, analyses, depth);
+  return buildBasicGameReview(moves, analyses, depth, {
+    startingFen,
+    whiteElo: options.whiteElo,
+    blackElo: options.blackElo,
+    multiPv,
+  });
 }

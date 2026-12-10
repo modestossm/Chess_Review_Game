@@ -81,6 +81,17 @@ class SoundService {
     this.tone(392, 0.14, 'triangle', 0.14, 0);
     this.tone(523.25, 0.22, 'triangle', 0.14, 0.11);
   }
+
+  public playBrilliant(): void {
+    this.tone(587.33, 0.09, 'sine', 0.13, 0);
+    this.tone(783.99, 0.09, 'sine', 0.13, 0.07);
+    this.tone(1046.5, 0.18, 'sine', 0.14, 0.14);
+  }
+
+  public playBlunder(): void {
+    this.tone(196, 0.11, 'sawtooth', 0.1, 0);
+    this.tone(130.81, 0.18, 'triangle', 0.13, 0.08);
+  }
 }
 
 export const soundService = new SoundService();
