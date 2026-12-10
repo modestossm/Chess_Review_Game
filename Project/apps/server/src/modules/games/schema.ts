@@ -8,6 +8,8 @@ export const games = gamesSchema.table(
   {
     id: uuid('id').defaultRandom().primaryKey(),
     userId: uuid('user_id').notNull(),
+    opponentUserId: uuid('opponent_user_id'),
+    matchId: uuid('match_id'),
     clientId: text('client_id'),
     white: text('white').notNull(),
     black: text('black').notNull(),
@@ -25,8 +27,12 @@ export const games = gamesSchema.table(
   },
   (table) => [
     index('idx_games_user_created').on(table.userId, desc(table.createdAt)),
+    index('idx_games_opponent_created').on(table.opponentUserId, desc(table.createdAt)),
     uniqueIndex('idx_games_user_client_id')
       .on(table.userId, table.clientId)
       .where(sql`${table.clientId} IS NOT NULL`),
+    uniqueIndex('idx_games_match_id')
+      .on(table.matchId)
+      .where(sql`${table.matchId} IS NOT NULL`),
   ],
 );

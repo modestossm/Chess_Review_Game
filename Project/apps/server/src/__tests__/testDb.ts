@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import { drizzle as drizzlePglite } from 'drizzle-orm/pglite';
 import { migrate as migratePglite } from 'drizzle-orm/pglite/migrator';
 import { buildApp } from '../app.js';
+import type { RealtimeTimingConfig } from '../modules/realtime/index.js';
 import { loadConfig } from '../shared/config.js';
 import { createPgDatabase, getDefaultMigrationsFolder, type ServerDb } from '../shared/db.js';
 import { ConsoleEmailSender } from '../shared/email/index.js';
@@ -14,7 +15,9 @@ export interface TestContext {
   close: () => Promise<void>;
 }
 
-export async function createTestContext(): Promise<TestContext> {
+export async function createTestContext(options?: {
+  realtimeTimings?: Partial<RealtimeTimingConfig>;
+}): Promise<TestContext> {
   const config = loadConfig({
     NODE_ENV: 'test',
     JWT_SECRET: 'test-only-jwt-secret-key-at-least-32-chars-long',
@@ -37,6 +40,7 @@ export async function createTestContext(): Promise<TestContext> {
       emailSender,
       disableRateLimit: true,
       disableLogging: true,
+      realtimeTimings: options?.realtimeTimings,
     });
     return {
       app,
@@ -68,6 +72,7 @@ export async function createTestContext(): Promise<TestContext> {
     emailSender,
     disableRateLimit: true,
     disableLogging: true,
+    realtimeTimings: options?.realtimeTimings,
   });
 
   return {

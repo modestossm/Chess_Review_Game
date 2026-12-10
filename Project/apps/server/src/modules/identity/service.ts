@@ -428,6 +428,22 @@ export class IdentityService {
     return toPublicUser(user);
   }
 
+  async getDisplayNamesByIds(userIds: string[]): Promise<Map<string, string>> {
+    const map = new Map<string, string>();
+    const uniqueIds = Array.from(new Set(userIds.filter(Boolean)));
+    for (const id of uniqueIds) {
+      const [row] = await this.db
+        .select({ id: users.id, displayName: users.displayName })
+        .from(users)
+        .where(eq(users.id, id))
+        .limit(1);
+      if (row) {
+        map.set(row.id, row.displayName);
+      }
+    }
+    return map;
+  }
+
   async updateProfile(userId: string, displayName: string): Promise<PublicUser> {
     const [updated] = await this.db
       .update(users)

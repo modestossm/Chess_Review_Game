@@ -195,7 +195,7 @@ export class ReviewService implements ReviewPublicApi {
     const [row] = await this.db
       .select()
       .from(reviews)
-      .where(and(eq(reviews.gameId, gameId), eq(reviews.userId, userId)))
+      .where(eq(reviews.gameId, gameId))
       .limit(1);
 
     if (!row) {
@@ -218,7 +218,7 @@ export class ReviewService implements ReviewPublicApi {
     const [existing] = await this.db
       .select()
       .from(reviews)
-      .where(and(eq(reviews.gameId, gameId), eq(reviews.userId, userId)))
+      .where(eq(reviews.gameId, gameId))
       .limit(1);
 
     if (!existing) {

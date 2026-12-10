@@ -4,7 +4,14 @@ import type { EventBus } from '../../shared/events.js';
 import { registerGamesRoutes } from './routes.js';
 import { GamesService, type GamesPublicApi } from './service.js';
 
-export type { CreateGameInput, GameRecord, GameStats, GamesPublicApi, PublicGameSummary } from './service.js';
+export type {
+  CreateGameInput,
+  CreateOnlineGameInput,
+  GameRecord,
+  GameStats,
+  GamesPublicApi,
+  PublicGameSummary,
+} from './service.js';
 
 export interface GamesModule {
   publicApi: GamesPublicApi;

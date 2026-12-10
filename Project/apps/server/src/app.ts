@@ -1,13 +1,14 @@
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
 import rateLimit from '@fastify/rate-limit';
+import websocket from '@fastify/websocket';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { createAiModule } from './modules/ai/index.js';
 import { createBillingModule } from './modules/billing/index.js';
 import { createGamesModule } from './modules/games/index.js';
 import { createIdentityModule } from './modules/identity/index.js';
 import { createRankingModule } from './modules/ranking/index.js';
-import { createRealtimeModule } from './modules/realtime/index.js';
+import { createRealtimeModule, type RealtimeTimingConfig } from './modules/realtime/index.js';
 import { createReviewModule } from './modules/review/index.js';
 import { createAuthPreHandler } from './shared/auth.js';
 import type { ServerConfig } from './shared/config.js';
@@ -23,6 +24,7 @@ export interface BuildAppOptions {
   emailSender: EmailSender;
   disableRateLimit?: boolean;
   disableLogging?: boolean;
+  realtimeTimings?: Partial<RealtimeTimingConfig>;
 }
 
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
@@ -43,6 +45,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     origin: config.APP_ORIGIN,
     credentials: true,
   });
+  await app.register(websocket);
 
   if (!options.disableRateLimit) {
     await app.register(rateLimit, {
@@ -67,12 +70,32 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     gamesGateway: gamesModule.publicApi,
     eventBus,
   });
+  const rankingModule = createRankingModule({
+    db,
+    eventBus,
+    identityGateway: identityModule.publicApi,
+  });
+  const realtimeModule = createRealtimeModule({
+    db,
+    config,
+    eventBus,
+    gamesGateway: gamesModule.publicApi,
+    rankingGateway: rankingModule.publicApi,
+    verifyUserToken: (token) => identityModule.publicApi.verifyAccessToken(token),
+    getUserDisplayName: async (userId) => {
+      const profile = await identityModule.publicApi.getProfile(userId);
+      return profile.displayName;
+    },
+    timings: options.realtimeTimings,
+  });
 
-  // Structured stage 4/5 placeholders
-  createRealtimeModule();
-  createRankingModule();
+  // Structured stage 5 placeholders
   createAiModule();
   createBillingModule();
+
+  app.addHook('onClose', async () => {
+    realtimeModule.dispose();
+  });
 
   const authenticate = createAuthPreHandler((token) =>
     identityModule.service.verifyAccessToken(token),
@@ -93,6 +116,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   });
   gamesModule.registerRoutes(app, authenticate);
   reviewModule.registerRoutes(app, authenticate);
+  rankingModule.registerRoutes(app, authenticate);
+  realtimeModule.registerRoutes(app, {
+    disableRateLimit: options.disableRateLimit,
+  });
 
   return app;
 }

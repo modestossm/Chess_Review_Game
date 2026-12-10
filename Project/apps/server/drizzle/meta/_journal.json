@@ -8,6 +8,13 @@
       "when": 1796875793498,
       "tag": "0000_blue_frog_thor",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796878322312,
+      "tag": "0001_tidy_warhawk",
+      "breakpoints": true
     }
   ]
 }

@@ -2,6 +2,22 @@ export interface ServerEventMap {
   'game.deleted': { gameId: string; userId: string };
   'review.saved': { gameId: string; userId: string; reviewId: string };
   'user.registered': { userId: string; email: string };
+  'match.finished': {
+    matchId: string;
+    kind: 'private' | 'ranked';
+    category: 'bullet' | 'blitz' | 'rapid' | 'casual';
+    timeControlKey: string;
+    whiteUserId: string | null;
+    blackUserId: string | null;
+    whiteName: string;
+    blackName: string;
+    result: '1-0' | '0-1' | '1/2-1/2';
+    terminationReason: string;
+    pgn: string;
+    startingFen: string;
+    finalFen: string;
+    playedAt: string;
+  };
 }
 
 export type ServerEventName = keyof ServerEventMap;
