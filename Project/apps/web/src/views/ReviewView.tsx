@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   INITIAL_FEN,
   applyMove,
@@ -9,45 +9,95 @@ import {
   type Square,
 } from '@chess/chess-core';
 import {
+  buildLocalExplanation,
   classifyMove,
+  convertUciPvToSan,
   evaluateAlternativeAttempt,
+  exportAnnotatedPgn,
   formatScore,
+  getTerminalPositionScore,
+  scoreToWhiteWinPercent,
   type BasicGameReview,
+  type MoveCategory,
   type RetryAttemptEvaluation,
   type ReviewedMove,
 } from '@chess/review-core';
+import type { NormalizedScore } from '@chess/engine-adapter';
 import {
-  AlertTriangle,
-  ArrowLeft,
-  ChevronFirst,
-  ChevronLast,
-  ChevronLeft,
-  ChevronRight,
+  BarChart3,
+  Bot,
+  Download,
+  ListOrdered,
   RefreshCw,
   RotateCcw,
+  Send,
   Sparkles,
+  X,
 } from 'lucide-react';
+import { AIConfigModal } from '../components/AIConfigModal';
 import { ChessBoard, type BoardArrow } from '../components/ChessBoard';
+import { EvalBar } from '../components/EvalBar';
 import { EvalChart } from '../components/EvalChart';
+import { CATEGORY_VISUALS } from '../components/categoryVisuals';
 import { MoveList } from '../components/MoveList';
-import { PlayerBar } from '../components/PlayerBar';
-import { MoveCategoryBadge, ReviewStatsCard } from '../components/ReviewStatsCard';
-import { useI18n } from '../i18n/I18nContext';
+import { ReviewActionDock } from '../components/ReviewActionDock';
+import { ReviewNavBar } from '../components/ReviewNavBar';
 import {
+  MoveCategoryBadge,
+  ReviewStatsCard,
+  type ReviewCategoryFilter,
+} from '../components/ReviewStatsCard';
+import { usePlayerAvatar } from '../contexts/PlayerAvatarContext';
+import { useI18n } from '../i18n/I18nContext';
+import { getBotAvatarUrl } from '../services/playerAvatar';
+import {
+  explainMoveWithAi,
+  extractCandidateMoveFromQuestion,
+  isAiConfigured,
+  loadAiConfig,
+  type AiCoachConfig,
+} from '../services/aiCoach';
+import {
+  REVIEW_DEPTH_PRESETS,
   analyzeSinglePosition,
+  depthToPreset,
   resetEngineWorker,
   runBasicGameReview,
+  type ReviewDepthPreset,
 } from '../services/engineService';
 import { soundService } from '../services/sound';
-import { updateGameReview, type StoredGame } from '../services/storage';
+import {
+  getCachedAiExplanation,
+  saveCachedAiExplanation,
+  updateGameReview,
+  type CachedAiExplanation,
+  type StoredGame,
+} from '../services/storage';
 
 interface ReviewViewProps {
   game: StoredGame;
   onGameUpdated: (updated: StoredGame) => void;
-  onBack: () => void;
 }
 
-type WorstFilter = 'both' | 'w' | 'b';
+interface SequencePlaybackState {
+  pvUci: string[];
+  stepIndex: number;
+  fen: string;
+  lastMove: BoardArrow | null;
+}
+
+interface QuestionAnswerState {
+  question: string;
+  verifiedCandidate?: {
+    san: string;
+    evalText: string;
+    lineSan: string[];
+  };
+  aiText?: string;
+  aiModel?: string;
+  engineEval?: string;
+  error?: string;
+}
 
 function parseUciArrow(uci: string | null): BoardArrow | null {
   if (!uci || uci.length < 4) {
@@ -59,44 +109,121 @@ function parseUciArrow(uci: string | null): BoardArrow | null {
   };
 }
 
-export function ReviewView({ game, onGameUpdated, onBack }: ReviewViewProps) {
-  const { t } = useI18n();
+function buildAiCacheKey(
+  gameId: string,
+  ply: number,
+  config: AiCoachConfig,
+  locale: string,
+): string {
+  return `${gameId}:${ply}:${config.provider}:${config.model}:${config.tone}:${locale}`;
+}
+
+export function ReviewView({ game, onGameUpdated }: ReviewViewProps) {
+  const { t, locale } = useI18n();
+  const { playerAvatarUrl } = usePlayerAvatar();
 
   const [review, setReview] = useState<BasicGameReview | undefined>(game.review);
-  const [depth, setDepth] = useState<number>(game.review?.depth ?? 8);
+  const [depthPreset, setDepthPreset] = useState<ReviewDepthPreset>(() =>
+    depthToPreset(game.review?.depth ?? 8),
+  );
   const [analyzing, setAnalyzing] = useState<boolean>(false);
   const [progress, setProgress] = useState<{ done: number; total: number }>({
     done: 0,
     total: game.moves.length + 1,
   });
 
-  const [activePly, setActivePly] = useState<number>(game.moves.length);
+  // Always start review at the beginning of the game (ply 0)
+  const [activePly, setActivePly] = useState<number>(0);
   const [flipped, setFlipped] = useState<boolean>(game.humanColor === 'b');
-  const [worstFilter, setWorstFilter] = useState<WorstFilter>(
-    game.mode === 'bot' && game.humanColor ? game.humanColor : 'both',
+  const [movesModalOpen, setMovesModalOpen] = useState<boolean>(false);
+  const [statsModalOpen, setStatsModalOpen] = useState<boolean>(false);
+  const [categoryFilter, setCategoryFilter] = useState<ReviewCategoryFilter | null>(null);
+  const [isDesktopReview, setIsDesktopReview] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)').matches : true,
   );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = (e: MediaQueryListEvent) => {
+      setIsDesktopReview(e.matches);
+      if (e.matches) {
+        setStatsModalOpen(false);
+      }
+    };
+    setIsDesktopReview(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    if (!statsModalOpen) {
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setStatsModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [statsModalOpen]);
 
   // "Retry alternative" mode state
   const [retryTarget, setRetryTarget] = useState<ReviewedMove | null>(null);
   const [retryFen, setRetryFen] = useState<string | null>(null);
   const [retryLastMove, setRetryLastMove] = useState<BoardArrow | null>(null);
   const [retryBusy, setRetryBusy] = useState<boolean>(false);
+  const [retryBotThinking, setRetryBotThinking] = useState<boolean>(false);
   const [retryEval, setRetryEval] = useState<RetryAttemptEvaluation | null>(null);
   const [retryPlayedSan, setRetryPlayedSan] = useState<string | null>(null);
+  const [retryLine, setRetryLine] = useState<
+    Array<{ ply: number; moveNumber: number; color: Color; san: string }>
+  >([]);
+  const [retryCurrentScore, setRetryCurrentScore] = useState<NormalizedScore | null>(null);
+
+  // "Show sequence" PV playback state
+  const [sequencePlayback, setSequencePlayback] = useState<SequencePlaybackState | null>(null);
+
+  // Client-side AI Coach state
+  const [aiConfig, setAiConfig] = useState<AiCoachConfig>(() => loadAiConfig());
+  const [aiModalOpen, setAiModalOpen] = useState<boolean>(false);
+  const [aiExplanations, setAiExplanations] = useState<Record<number, CachedAiExplanation>>({});
+  const [aiBusy, setAiBusy] = useState<boolean>(false);
+  const [aiBatchBusy, setAiBatchBusy] = useState<boolean>(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [questionInput, setQuestionInput] = useState<string>('');
+  const [questionBusy, setQuestionBusy] = useState<boolean>(false);
+  const [questionAnswer, setQuestionAnswer] = useState<QuestionAnswerState | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+  const retryAbortRef = useRef<AbortController | null>(null);
+  const prevSoundPlyRef = useRef<number>(0);
+
+  const depthConfig = REVIEW_DEPTH_PRESETS[depthPreset];
 
   const startAnalysis = useCallback(
-    async (targetDepth: number) => {
+    async (preset: ReviewDepthPreset) => {
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
       setAnalyzing(true);
       setProgress({ done: 0, total: game.moves.length + 1 });
 
+      const { depth, multiPv } = REVIEW_DEPTH_PRESETS[preset];
+      const whiteElo =
+        game.mode === 'bot' && game.humanColor === 'b' ? game.botElo : undefined;
+      const blackElo =
+        game.mode === 'bot' && game.humanColor === 'w' ? game.botElo : undefined;
+
       try {
         const result = await runBasicGameReview(game.moves, game.startingFen, {
-          depth: targetDepth,
+          depth,
+          multiPv,
+          whiteElo,
+          blackElo,
           onProgress: (done, total) => setProgress({ done, total }),
           signal: controller.signal,
         });
@@ -104,6 +231,7 @@ export function ReviewView({ game, onGameUpdated, onBack }: ReviewViewProps) {
           return;
         }
         setReview(result);
+        setCategoryFilter(null);
         await updateGameReview(game.id, result);
         onGameUpdated({ ...game, review: result });
       } catch (err) {
@@ -120,41 +248,249 @@ export function ReviewView({ game, onGameUpdated, onBack }: ReviewViewProps) {
   );
 
   useEffect(() => {
+    retryAbortRef.current?.abort();
     setReview(game.review);
-    setActivePly(game.moves.length);
+    setDepthPreset(depthToPreset(game.review?.depth ?? 8));
+    setActivePly(0);
+    setCategoryFilter(null);
+    prevSoundPlyRef.current = 0;
+    setMovesModalOpen(false);
     setRetryTarget(null);
     setRetryFen(null);
+    setRetryLastMove(null);
+    setRetryBusy(false);
+    setRetryBotThinking(false);
     setRetryEval(null);
+    setRetryPlayedSan(null);
+    setRetryLine([]);
+    setRetryCurrentScore(null);
+    setSequencePlayback(null);
+    setQuestionAnswer(null);
+    setAiError(null);
   }, [game.id, game.moves.length, game.review]);
 
   useEffect(() => {
     if (!game.review && game.moves.length > 0) {
-      void startAnalysis(depth);
+      void startAnalysis(depthPreset);
     }
     return () => {
       abortRef.current?.abort();
+      retryAbortRef.current?.abort();
     };
     // Only auto-start when opening a game without saved review
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [game.id]);
 
-  // Keyboard navigation
+  const getReviewedCategory = useCallback((rm: ReviewedMove): MoveCategory => {
+    return (
+      rm.category ??
+      classifyMove({
+        winBefore: rm.winBefore,
+        winAfter: rm.winAfter,
+        winLoss: rm.winLoss,
+        playedBestMove: Boolean(rm.bestMoveUci && rm.uci === rm.bestMoveUci),
+      })
+    );
+  }, []);
+
+  const getMatchingPlies = useCallback(
+    (rev: BasicGameReview | undefined, filter: ReviewCategoryFilter | null): number[] | null => {
+      if (!rev || !filter) {
+        return null;
+      }
+      return rev.moves
+        .filter((rm) => {
+          if (filter.color !== 'all' && rm.color !== filter.color) {
+            return false;
+          }
+          return getReviewedCategory(rm) === filter.category;
+        })
+        .map((rm) => rm.ply);
+    },
+    [getReviewedCategory],
+  );
+
+  const filteredPlies = useMemo(
+    () => getMatchingPlies(review, categoryFilter),
+    [categoryFilter, getMatchingPlies, review],
+  );
+
+  const navBasePly = retryTarget ? retryTarget.ply : activePly;
+
+  const canGoBackward = useMemo(() => {
+    if (filteredPlies && filteredPlies.length > 0) {
+      return filteredPlies.some((p) => p < navBasePly);
+    }
+    return navBasePly > 0;
+  }, [filteredPlies, navBasePly]);
+
+  const canGoForward = useMemo(() => {
+    if (filteredPlies && filteredPlies.length > 0) {
+      return filteredPlies.some((p) => p > navBasePly);
+    }
+    return navBasePly < game.moves.length;
+  }, [filteredPlies, game.moves.length, navBasePly]);
+
+  const navCurrent = useMemo(() => {
+    if (filteredPlies && filteredPlies.length > 0) {
+      const idx = filteredPlies.indexOf(navBasePly);
+      return idx >= 0 ? idx + 1 : 0;
+    }
+    return navBasePly;
+  }, [filteredPlies, navBasePly]);
+
+  const navTotal =
+    filteredPlies && filteredPlies.length > 0 ? filteredPlies.length : game.moves.length;
+
+  const clearRetryState = useCallback(() => {
+    retryAbortRef.current?.abort();
+    retryAbortRef.current = null;
+    setRetryTarget(null);
+    setRetryFen(null);
+    setRetryLastMove(null);
+    setRetryBusy(false);
+    setRetryBotThinking(false);
+    setRetryEval(null);
+    setRetryPlayedSan(null);
+    setRetryLine([]);
+    setRetryCurrentScore(null);
+  }, []);
+
+  const selectPlyClean = useCallback(
+    (ply: number) => {
+      setSequencePlayback(null);
+      clearRetryState();
+      setActivePly(ply);
+    },
+    [clearRetryState],
+  );
+
+  const goFirstPly = useCallback(() => {
+    if (filteredPlies && filteredPlies.length > 0) {
+      selectPlyClean(filteredPlies[0]!);
+      return;
+    }
+    selectPlyClean(0);
+  }, [filteredPlies, selectPlyClean]);
+
+  const goPrevPly = useCallback(() => {
+    if (filteredPlies && filteredPlies.length > 0) {
+      for (let i = filteredPlies.length - 1; i >= 0; i -= 1) {
+        if (filteredPlies[i]! < navBasePly) {
+          selectPlyClean(filteredPlies[i]!);
+          return;
+        }
+      }
+      return;
+    }
+    selectPlyClean(Math.max(0, navBasePly - 1));
+  }, [filteredPlies, navBasePly, selectPlyClean]);
+
+  const goNextPly = useCallback(() => {
+    if (filteredPlies && filteredPlies.length > 0) {
+      for (let i = 0; i < filteredPlies.length; i += 1) {
+        if (filteredPlies[i]! > navBasePly) {
+          selectPlyClean(filteredPlies[i]!);
+          return;
+        }
+      }
+      return;
+    }
+    selectPlyClean(Math.min(game.moves.length, navBasePly + 1));
+  }, [filteredPlies, game.moves.length, navBasePly, selectPlyClean]);
+
+  const goLastPly = useCallback(() => {
+    if (filteredPlies && filteredPlies.length > 0) {
+      selectPlyClean(filteredPlies[filteredPlies.length - 1]!);
+      return;
+    }
+    selectPlyClean(game.moves.length);
+  }, [filteredPlies, game.moves.length, selectPlyClean]);
+
+  const handleSelectCategoryFilter = useCallback(
+    (next: ReviewCategoryFilter | null) => {
+      setStatsModalOpen(false);
+      if (!next) {
+        setCategoryFilter(null);
+        return;
+      }
+      const plies = getMatchingPlies(review, next);
+      if (!plies || plies.length === 0) {
+        setCategoryFilter(null);
+        return;
+      }
+      setCategoryFilter(next);
+      selectPlyClean(plies[0]!);
+    },
+    [getMatchingPlies, review, selectPlyClean],
+  );
+
+  // Keyboard navigation & Escape to close moves modal
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (retryTarget) {
+      if (e.key === 'Escape' && movesModalOpen) {
+        setMovesModalOpen(false);
+        return;
+      }
+      if (movesModalOpen || statsModalOpen) {
+        return;
+      }
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
         return;
       }
       if (e.key === 'ArrowLeft') {
-        setActivePly((p) => Math.max(0, p - 1));
+        goPrevPly();
       } else if (e.key === 'ArrowRight') {
-        setActivePly((p) => Math.min(game.moves.length, p + 1));
+        goNextPly();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [game.moves.length, retryTarget]);
+  }, [goNextPly, goPrevPly, movesModalOpen, statsModalOpen]);
+
+  // Advance PV sequence playback automatically
+  useEffect(() => {
+    if (!sequencePlayback) {
+      return;
+    }
+    if (sequencePlayback.stepIndex >= sequencePlayback.pvUci.length) {
+      const doneTimer = setTimeout(() => setSequencePlayback(null), 900);
+      return () => clearTimeout(doneTimer);
+    }
+    const timer = setTimeout(() => {
+      setSequencePlayback((prev) => {
+        if (!prev || prev.stepIndex >= prev.pvUci.length) {
+          return null;
+        }
+        const uci = prev.pvUci[prev.stepIndex]!;
+        if (uci.length < 4) {
+          return null;
+        }
+        const applied = applyMove(prev.fen, {
+          from: uci.slice(0, 2) as Square,
+          to: uci.slice(2, 4) as Square,
+          promotion: uci.length >= 5 ? (uci[4] as PieceType) : undefined,
+        });
+        if (!applied) {
+          return null;
+        }
+        soundService.playMove();
+        return {
+          ...prev,
+          stepIndex: prev.stepIndex + 1,
+          fen: applied.fenAfter,
+          lastMove: { from: applied.move.from, to: applied.move.to },
+        };
+      });
+    }, 650);
+    return () => clearTimeout(timer);
+  }, [sequencePlayback]);
 
   const currentFen = useMemo(() => {
+    if (sequencePlayback) {
+      return sequencePlayback.fen;
+    }
     if (retryFen) {
       return retryFen;
     }
@@ -162,12 +498,12 @@ export function ReviewView({ game, onGameUpdated, onBack }: ReviewViewProps) {
       return game.startingFen;
     }
     return game.moves[activePly - 1]?.fenAfter ?? game.startingFen;
-  }, [activePly, game.moves, game.startingFen, retryFen]);
+  }, [activePly, game.moves, game.startingFen, retryFen, sequencePlayback]);
 
   const boardPosition = useMemo(() => getBoardPosition(currentFen), [currentFen]);
 
   const displayedCaptures = useMemo(() => {
-    if (retryFen || (activePly === 0 && game.startingFen !== INITIAL_FEN)) {
+    if (sequencePlayback || retryFen || (activePly === 0 && game.startingFen !== INITIAL_FEN)) {
       return {
         capturedByWhite: boardPosition.capturedByWhite,
         capturedByBlack: boardPosition.capturedByBlack,
@@ -181,6 +517,7 @@ export function ReviewView({ game, onGameUpdated, onBack }: ReviewViewProps) {
     game.moves,
     game.startingFen,
     retryFen,
+    sequencePlayback,
   ]);
 
   const activeReviewedMove = useMemo(() => {
@@ -197,220 +534,750 @@ export function ReviewView({ game, onGameUpdated, onBack }: ReviewViewProps) {
     return review.moves[activePly] ?? null;
   }, [activePly, review]);
 
-  const displayedMoveForCard = upcomingReviewedMove ?? activeReviewedMove;
+  const displayedMoveForCard = activeReviewedMove ?? upcomingReviewedMove;
+
+  // Play !! / ?? sounds when navigating onto a brilliant or blunder move in review
+  useEffect(() => {
+    if (prevSoundPlyRef.current === activePly) {
+      return;
+    }
+    prevSoundPlyRef.current = activePly;
+    if (retryTarget || sequencePlayback || !activeReviewedMove) {
+      return;
+    }
+    if (activeReviewedMove.category === 'brilliant') {
+      soundService.playBrilliant();
+    } else if (activeReviewedMove.category === 'blunder') {
+      soundService.playBlunder();
+    }
+  }, [activePly, activeReviewedMove, retryTarget, sequencePlayback]);
+
+  // Load cached AI explanation for displayed move
+  useEffect(() => {
+    if (!displayedMoveForCard || !isAiConfigured(aiConfig)) {
+      return;
+    }
+    const ply = displayedMoveForCard.ply;
+    const cacheKey = buildAiCacheKey(game.id, ply, aiConfig, locale);
+    let cancelled = false;
+    void getCachedAiExplanation(cacheKey).then((cached) => {
+      if (!cancelled && cached) {
+        setAiExplanations((prev) => ({ ...prev, [ply]: cached }));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [aiConfig, displayedMoveForCard, game.id, locale]);
+
+  // Clear question answer when navigating between moves
+  useEffect(() => {
+    setQuestionAnswer(null);
+    setAiError(null);
+  }, [activePly]);
 
   // Show green best-move arrow for the position currently displayed on the board (before upcoming move).
   const bestMoveArrow = useMemo(() => {
-    if (!review || retryTarget || !upcomingReviewedMove?.bestMoveUci) {
+    if (!review || retryTarget || sequencePlayback || !upcomingReviewedMove?.bestMoveUci) {
       return null;
     }
     return parseUciArrow(upcomingReviewedMove.bestMoveUci);
-  }, [retryTarget, review, upcomingReviewedMove]);
+  }, [retryTarget, review, sequencePlayback, upcomingReviewedMove]);
 
   const lastMoveHighlight = useMemo(() => {
+    if (sequencePlayback) {
+      return sequencePlayback.lastMove;
+    }
     if (retryTarget) {
       return retryLastMove;
     }
     const move = activePly > 0 ? game.moves[activePly - 1] : undefined;
     return move ? { from: move.from, to: move.to } : null;
-  }, [activePly, game.moves, retryLastMove, retryTarget]);
+  }, [activePly, game.moves, retryLastMove, retryTarget, sequencePlayback]);
 
-  const worstMoves = useMemo(() => {
-    if (!review) {
-      return [];
+  const boardMoveBadge = useMemo(() => {
+    if (retryTarget || sequencePlayback || !activeReviewedMove || activePly <= 0) {
+      return null;
     }
-    if (worstFilter === 'w') {
-      return review.worstMovesWhite;
+    const playedMove = game.moves[activePly - 1];
+    if (!playedMove) {
+      return null;
     }
-    if (worstFilter === 'b') {
-      return review.worstMovesBlack;
-    }
-    return review.worstMovesAll;
-  }, [review, worstFilter]);
+    const category =
+      activeReviewedMove.category ??
+      classifyMove({
+        winBefore: activeReviewedMove.winBefore,
+        winAfter: activeReviewedMove.winAfter,
+        winLoss: activeReviewedMove.winLoss,
+        playedBestMove: Boolean(
+          activeReviewedMove.bestMoveUci &&
+          activeReviewedMove.uci === activeReviewedMove.bestMoveUci,
+        ),
+        evalBefore: activeReviewedMove.evalBefore,
+        evalAfter: activeReviewedMove.evalAfter,
+        mover: activeReviewedMove.color,
+      });
+    return { square: playedMove.to, category };
+  }, [activePly, activeReviewedMove, game.moves, retryTarget, sequencePlayback]);
 
-  const worstPliesSet = useMemo(() => new Set(worstMoves.map((m) => m.ply)), [worstMoves]);
+  const evalBarData = useMemo(() => {
+    if (retryTarget && retryCurrentScore) {
+      return {
+        score: retryCurrentScore,
+        whiteWinPercent: scoreToWhiteWinPercent(retryCurrentScore),
+      };
+    }
+    if (retryTarget && retryEval) {
+      return {
+        score: retryEval.scoreAfter,
+        whiteWinPercent: scoreToWhiteWinPercent(retryEval.scoreAfter),
+      };
+    }
+    if (retryTarget && review) {
+      const pre = review.evalGraph.find((pt) => pt.ply === retryTarget.ply - 1);
+      if (pre) {
+        return { score: pre.score, whiteWinPercent: pre.whiteWinPercent };
+      }
+    }
+    const pt = review?.evalGraph.find((entry) => entry.ply === activePly) ?? review?.evalGraph[0];
+    if (!pt) {
+      return {
+        score: { type: 'cp' as const, value: 0 },
+        whiteWinPercent: 50,
+      };
+    }
+    return { score: pt.score, whiteWinPercent: pt.whiteWinPercent };
+  }, [activePly, retryCurrentScore, retryEval, retryTarget, review]);
+
+  const keyMoments = useMemo(() => {
+    if (!review) return [];
+    if (review.keyMomentPlies && review.keyMomentPlies.length > 0) {
+      return review.keyMomentPlies;
+    }
+    return review.worstMovesAll.map((m) => m.ply).sort((a, b) => a - b);
+  }, [review]);
+
+  const retryUserColor: Color | null = retryTarget
+    ? game.mode === 'bot' && game.humanColor
+      ? game.humanColor
+      : retryTarget.color
+    : null;
+
+  const jumpNextKeyMoment = () => {
+    const next = keyMoments.find((ply) => ply > navBasePly);
+    if (next !== undefined) {
+      selectPlyClean(next);
+    }
+  };
+
+  const triggerBotReply = async (
+    fenBeforeBot: string,
+    botPly: number,
+    controller: AbortController,
+    precomputedAnalysis?: Awaited<ReturnType<typeof analyzeSinglePosition>>,
+  ) => {
+    try {
+      const analysis =
+        precomputedAnalysis ??
+        (await analyzeSinglePosition(fenBeforeBot, {
+          depth: Math.min(depthConfig.depth, 10),
+          multiPv: 1,
+          signal: controller.signal,
+        }));
+      if (controller.signal.aborted) {
+        return;
+      }
+
+      if (!precomputedAnalysis) {
+        const botPreScore = analysis.lines[0]?.score ?? { type: 'cp' as const, value: 0 };
+        setRetryCurrentScore(botPreScore);
+      }
+
+      const replyUci = analysis.bestMove ?? analysis.lines[0]?.bestMove ?? null;
+      if (replyUci && replyUci.length >= 4) {
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 350);
+          controller.signal.addEventListener(
+            'abort',
+            () => {
+              clearTimeout(timer);
+              resolve();
+            },
+            { once: true },
+          );
+        });
+        if (controller.signal.aborted) {
+          return;
+        }
+        const botApplied = applyMove(
+          fenBeforeBot,
+          {
+            from: replyUci.slice(0, 2) as Square,
+            to: replyUci.slice(2, 4) as Square,
+            promotion: replyUci.length >= 5 ? (replyUci[4] as PieceType) : undefined,
+          },
+          botPly,
+        );
+        if (botApplied) {
+          playAppliedMoveSound(botApplied);
+          setRetryFen(botApplied.fenAfter);
+          setRetryLastMove({ from: botApplied.move.from, to: botApplied.move.to });
+          setRetryLine((prev) => [
+            ...prev,
+            {
+              ply: botPly,
+              moveNumber: botApplied.move.moveNumber,
+              color: botApplied.move.color,
+              san: botApplied.move.san,
+            },
+          ]);
+          if (botApplied.gameOver.isOver) {
+            const terminal = getTerminalPositionScore(botApplied.fenAfter);
+            if (terminal) {
+              setRetryCurrentScore(terminal);
+            }
+          }
+        }
+      }
+    } catch (err) {
+      if ((err as Error)?.name !== 'AbortError' && (err as Error)?.name !== 'EngineAbortedError') {
+        resetEngineWorker();
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setRetryBusy(false);
+        setRetryBotThinking(false);
+      }
+    }
+  };
 
   const enterRetryMode = (targetMove: ReviewedMove) => {
+    retryAbortRef.current?.abort();
+    retryAbortRef.current = null;
+    setSequencePlayback(null);
     setActivePly(targetMove.ply - 1);
     setRetryTarget(targetMove);
     setRetryFen(targetMove.fenBefore);
     setRetryLastMove(null);
     setRetryEval(null);
     setRetryPlayedSan(null);
+    setRetryLine([]);
+    setRetryCurrentScore(null);
+
+    const userColor: Color =
+      game.mode === 'bot' && game.humanColor ? game.humanColor : targetMove.color;
+
+    if (targetMove.color !== userColor) {
+      setRetryBusy(true);
+      setRetryBotThinking(true);
+      const controller = new AbortController();
+      retryAbortRef.current = controller;
+      void triggerBotReply(targetMove.fenBefore, targetMove.ply, controller);
+    } else {
+      setRetryBusy(false);
+      setRetryBotThinking(false);
+    }
   };
 
   const exitRetryMode = () => {
-    if (retryTarget) {
-      setActivePly(retryTarget.ply);
+    const returnPly = retryTarget ? retryTarget.ply : activePly;
+    clearRetryState();
+    setActivePly(returnPly);
+  };
+
+  const handleToggleSequence = () => {
+    if (sequencePlayback) {
+      setSequencePlayback(null);
+      return;
     }
-    setRetryTarget(null);
-    setRetryFen(null);
-    setRetryLastMove(null);
-    setRetryEval(null);
-    setRetryPlayedSan(null);
+    const target = displayedMoveForCard;
+    if (!target) {
+      return;
+    }
+    const pv =
+      target.pvUci && target.pvUci.length > 0
+        ? target.pvUci
+        : target.bestMoveUci
+          ? [target.bestMoveUci]
+          : [];
+    if (pv.length === 0) {
+      return;
+    }
+    setSequencePlayback({
+      pvUci: pv,
+      stepIndex: 0,
+      fen: target.fenBefore,
+      lastMove: null,
+    });
+  };
+
+  const playAppliedMoveSound = (applied: NonNullable<ReturnType<typeof applyMove>>) => {
+    if (applied.gameOver.isOver) {
+      soundService.playGameEnd();
+    } else if (applied.isCheck) {
+      soundService.playCheck();
+    } else if (applied.move.flags.includes('k') || applied.move.flags.includes('q')) {
+      soundService.playCastle();
+    } else if (applied.move.captured) {
+      soundService.playCapture();
+    } else {
+      soundService.playMove();
+    }
   };
 
   const handleRetryMove = (move: { from: Square; to: Square; promotion?: PieceType }) => {
-    if (!retryTarget || retryBusy) {
+    if (
+      !retryTarget ||
+      retryBusy ||
+      boardPosition.gameOver.isOver ||
+      (retryUserColor && boardPosition.turn !== retryUserColor)
+    ) {
       return false;
     }
-    const applied = applyMove(retryTarget.fenBefore, move, retryTarget.ply);
+    const baseFen = retryFen ?? retryTarget.fenBefore;
+    const nextPly = retryTarget.ply + retryLine.length;
+    const applied = applyMove(baseFen, move, nextPly);
     if (!applied) {
       return false;
     }
 
-    soundService.playMove();
+    const isFirstUserMove = retryLine.length === 0 && retryTarget.color === retryUserColor;
+    playAppliedMoveSound(applied);
     setRetryFen(applied.fenAfter);
     setRetryLastMove({ from: applied.move.from, to: applied.move.to });
-    setRetryPlayedSan(applied.move.san);
+    setRetryLine((prev) => [
+      ...prev,
+      {
+        ply: nextPly,
+        moveNumber: applied.move.moveNumber,
+        color: applied.move.color,
+        san: applied.move.san,
+      },
+    ]);
+    if (isFirstUserMove) {
+      setRetryPlayedSan(applied.move.san);
+      setRetryEval(null);
+    }
     setRetryBusy(true);
-    setRetryEval(null);
+    setRetryBotThinking(!applied.gameOver.isOver);
+
+    retryAbortRef.current?.abort();
+    const controller = new AbortController();
+    retryAbortRef.current = controller;
 
     void (async () => {
       try {
-        const analysis = await analyzeSinglePosition(applied.fenAfter, { depth });
+        const analysis = await analyzeSinglePosition(applied.fenAfter, {
+          depth: Math.min(depthConfig.depth, 10),
+          multiPv: 1,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) {
+          return;
+        }
         const scoreAfter = analysis.lines[0]?.score ?? { type: 'cp', value: 0 };
-        setRetryEval(evaluateAlternativeAttempt(retryTarget, applied.move.uci, scoreAfter));
-      } finally {
-        setRetryBusy(false);
+        setRetryCurrentScore(scoreAfter);
+        if (isFirstUserMove) {
+          setRetryEval(evaluateAlternativeAttempt(retryTarget, applied.move.uci, scoreAfter));
+        }
+
+        if (!applied.gameOver.isOver) {
+          await triggerBotReply(applied.fenAfter, nextPly + 1, controller, analysis);
+        } else if (!controller.signal.aborted) {
+          setRetryBusy(false);
+          setRetryBotThinking(false);
+        }
+      } catch (err) {
+        if ((err as Error)?.name !== 'AbortError' && (err as Error)?.name !== 'EngineAbortedError') {
+          resetEngineWorker();
+        }
+        if (!controller.signal.aborted) {
+          setRetryBusy(false);
+          setRetryBotThinking(false);
+        }
       }
     })();
 
     return true;
   };
 
+  const handleExportAnnotatedPgn = () => {
+    if (!review) {
+      return;
+    }
+    const pgnText = exportAnnotatedPgn(game.moves, review, {
+      white: game.whiteName,
+      black: game.blackName,
+      result: game.gameOver.result,
+      date: game.createdAt.slice(0, 10).replace(/-/g, '.'),
+    });
+    const blob = new Blob([pgnText], { type: 'application/x-chess-pgn;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `review-${game.id}.pgn`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const explainSingleMoveWithAi = async (targetMove: ReviewedMove) => {
+    if (!isAiConfigured(aiConfig)) {
+      setAiModalOpen(true);
+      return;
+    }
+    const cacheKey = buildAiCacheKey(game.id, targetMove.ply, aiConfig, locale);
+    const existing = await getCachedAiExplanation(cacheKey);
+    if (existing) {
+      setAiExplanations((prev) => ({ ...prev, [targetMove.ply]: existing }));
+      return;
+    }
+    setAiBusy(true);
+    setAiError(null);
+    try {
+      const result = await explainMoveWithAi(
+        {
+          move: targetMove,
+          locale,
+          tone: aiConfig.tone,
+          opening: review?.opening,
+        },
+        aiConfig,
+      );
+      const cached: CachedAiExplanation = {
+        key: cacheKey,
+        text: result.text,
+        model: result.model,
+        provider: result.provider,
+        engineEval: result.engineEval,
+        createdAt: new Date().toISOString(),
+      };
+      await saveCachedAiExplanation(cached);
+      setAiExplanations((prev) => ({ ...prev, [targetMove.ply]: cached }));
+    } catch {
+      setAiError(t.review.aiError);
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const handleExplainKeyMomentsBatch = async () => {
+    if (!review) return;
+    if (!isAiConfigured(aiConfig)) {
+      setAiModalOpen(true);
+      return;
+    }
+    const targets = review.moves.filter((m) => keyMoments.includes(m.ply)).slice(0, 6);
+    if (targets.length === 0) return;
+
+    setAiBatchBusy(true);
+    setAiError(null);
+    try {
+      for (const targetMove of targets) {
+        const cacheKey = buildAiCacheKey(game.id, targetMove.ply, aiConfig, locale);
+        const existing = await getCachedAiExplanation(cacheKey);
+        if (existing) {
+          setAiExplanations((prev) => ({ ...prev, [targetMove.ply]: existing }));
+          continue;
+        }
+        const result = await explainMoveWithAi(
+          {
+            move: targetMove,
+            locale,
+            tone: aiConfig.tone,
+            opening: review.opening,
+          },
+          aiConfig,
+        );
+        const cached: CachedAiExplanation = {
+          key: cacheKey,
+          text: result.text,
+          model: result.model,
+          provider: result.provider,
+          engineEval: result.engineEval,
+          createdAt: new Date().toISOString(),
+        };
+        await saveCachedAiExplanation(cached);
+        setAiExplanations((prev) => ({ ...prev, [targetMove.ply]: cached }));
+      }
+    } catch {
+      setAiError(t.review.aiError);
+    } finally {
+      setAiBatchBusy(false);
+    }
+  };
+
+  const handleAskQuestion = async (e: FormEvent) => {
+    e.preventDefault();
+    const q = questionInput.trim();
+    if (!q || !displayedMoveForCard || questionBusy) {
+      return;
+    }
+
+    setQuestionBusy(true);
+    setQuestionAnswer(null);
+
+    try {
+      const candidate = extractCandidateMoveFromQuestion(displayedMoveForCard.fenBefore, q);
+      let verifiedCandidate: QuestionAnswerState['verifiedCandidate'];
+
+      if (candidate) {
+        const analysis = await analyzeSinglePosition(candidate.fenAfter, {
+          depth: Math.min(depthConfig.depth, 10),
+          multiPv: 1,
+        });
+        const topLine = analysis.lines[0];
+        const evalText = topLine ? formatScore(topLine.score) : '0.0';
+        const pvSan = topLine?.pv ? convertUciPvToSan(candidate.fenAfter, topLine.pv, 5) : [];
+        verifiedCandidate = {
+          san: candidate.san,
+          evalText,
+          lineSan: [candidate.san, ...pvSan],
+        };
+      }
+
+      if (isAiConfigured(aiConfig)) {
+        const res = await explainMoveWithAi(
+          {
+            move: displayedMoveForCard,
+            locale,
+            tone: aiConfig.tone,
+            opening: review?.opening,
+            question: q,
+            candidateVerification: verifiedCandidate
+              ? {
+                candidateSan: verifiedCandidate.san,
+                candidateEval: verifiedCandidate.evalText,
+                candidateLineSan: verifiedCandidate.lineSan,
+              }
+              : undefined,
+          },
+          aiConfig,
+        );
+        setQuestionAnswer({
+          question: q,
+          verifiedCandidate,
+          aiText: res.text,
+          aiModel: res.model,
+          engineEval: res.engineEval,
+        });
+      } else {
+        setQuestionAnswer({
+          question: q,
+          verifiedCandidate,
+        });
+      }
+    } catch {
+      setQuestionAnswer({
+        question: q,
+        error: t.review.aiError,
+      });
+    } finally {
+      setQuestionBusy(false);
+    }
+  };
+
+  const getReviewPlayerAvatarUrl = useCallback(
+    (c: Color): string | null => {
+      if (game.mode === 'bot') {
+        const human = game.humanColor ?? 'w';
+        return c === human ? playerAvatarUrl : getBotAvatarUrl(game.botElo);
+      }
+      if (game.mode === 'pass-and-play') {
+        return c === 'w' ? playerAvatarUrl : null;
+      }
+      return null;
+    },
+    [game.botElo, game.humanColor, game.mode, playerAvatarUrl],
+  );
+
   const topColor: Color = flipped ? 'w' : 'b';
   const bottomColor: Color = flipped ? 'b' : 'w';
   const progressPct = progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
 
+  const activeAiEntry = displayedMoveForCard
+    ? aiExplanations[displayedMoveForCard.ply]
+    : undefined;
+  const localExplanation = displayedMoveForCard
+    ? buildLocalExplanation(displayedMoveForCard, locale, review?.opening)
+    : null;
+
   return (
-    <div className="h-full min-h-0 flex flex-col lg:grid lg:grid-cols-[minmax(0,min(820px,calc(100dvh-186px)))_minmax(380px,460px)] gap-2 lg:gap-4 items-center lg:items-stretch justify-center overflow-hidden">
-      {/* Board + navigation (always anchored at top of main) */}
-      <div className="w-full max-w-[min(64vw,220px)] sm:max-w-[min(60vw,280px)] lg:max-w-none lg:h-full flex flex-col justify-center gap-1.5 shrink-0">
-        <PlayerBar
-          name={topColor === 'w' ? game.whiteName : game.blackName}
-          color={topColor}
-          capturedPieces={
-            topColor === 'w'
-              ? displayedCaptures.capturedByWhite
-              : displayedCaptures.capturedByBlack
-          }
-          materialAdvantage={
-            topColor === 'w'
-              ? Math.max(0, boardPosition.materialDiffWhite)
-              : Math.max(0, -boardPosition.materialDiffWhite)
-          }
-          isActiveTurn={boardPosition.turn === topColor}
-        />
-
-        <ChessBoard
-          fen={currentFen}
-          flipped={flipped}
-          interactive={Boolean(retryTarget)}
-          allowedColor={retryTarget ? retryTarget.color : 'both'}
-          allowDrawing={!retryTarget}
-          lastMove={lastMoveHighlight}
-          bestMoveArrow={bestMoveArrow}
-          onMove={handleRetryMove}
-          promotionPromptLabel={t.play.choosePromotion}
-        />
-
-        <PlayerBar
-          name={bottomColor === 'w' ? game.whiteName : game.blackName}
-          color={bottomColor}
-          capturedPieces={
-            bottomColor === 'w'
-              ? displayedCaptures.capturedByWhite
-              : displayedCaptures.capturedByBlack
-          }
-          materialAdvantage={
-            bottomColor === 'w'
-              ? Math.max(0, boardPosition.materialDiffWhite)
-              : Math.max(0, -boardPosition.materialDiffWhite)
-          }
-          isActiveTurn={boardPosition.turn === bottomColor}
-        />
-
-        {/* Step controls */}
-        {!retryTarget && (
-          <div className="shrink-0 grid grid-cols-4 gap-1.5">
-            <button
-              type="button"
-              onClick={() => setActivePly(0)}
-              className="flex items-center justify-center py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer"
-            >
-              <ChevronFirst className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setActivePly((p) => Math.max(0, p - 1))}
-              className="flex items-center justify-center py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setActivePly((p) => Math.min(game.moves.length, p + 1))}
-              className="flex items-center justify-center py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setActivePly(game.moves.length)}
-              className="flex items-center justify-center py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer"
-            >
-              <ChevronLast className="w-4 h-4" />
-            </button>
+    <div className="h-full min-h-0 flex flex-col lg:grid lg:grid-cols-[minmax(0,min(980px,calc(100dvh-85px)))_minmax(450px,520px)] lg:grid-rows-[minmax(0,auto)] lg:content-start gap-1.5 lg:gap-4 items-center lg:items-stretch justify-start lg:justify-center overflow-hidden">
+      {/* Board + EvalBar + navigation */}
+      <div
+        data-testid="review-board-column"
+        className="w-full max-w-[min(56vw,196px)] [@media(max-width:639px)_and_(min-height:760px)]:max-w-[min(64vw,224px)] [@media(max-width:639px)_and_(min-height:860px)]:max-w-[min(68vw,252px)] sm:max-w-[min(60vw,280px)] lg:max-w-none flex flex-col justify-start gap-1 lg:gap-1.5 shrink-0"
+      >
+        <div className="w-full flex items-stretch gap-1.5 sm:gap-2">
+          <EvalBar
+            score={evalBarData.score}
+            whiteWinPercent={evalBarData.whiteWinPercent}
+            flipped={flipped}
+          />
+          <div className="flex-1 min-w-0">
+            <ChessBoard
+              fen={currentFen}
+              flipped={flipped}
+              interactive={Boolean(retryTarget) && !retryBusy && !boardPosition.gameOver.isOver}
+              allowedColor={retryUserColor ?? 'both'}
+              allowDrawing={!retryTarget && !sequencePlayback}
+              lastMove={lastMoveHighlight}
+              bestMoveArrow={bestMoveArrow}
+              moveBadge={boardMoveBadge}
+              onMove={handleRetryMove}
+              promotionPromptLabel={t.play.choosePromotion}
+            />
           </div>
-        )}
+        </div>
+
+        <ReviewNavBar
+          leftPlayer={{
+            name: topColor === 'w' ? game.whiteName : game.blackName,
+            color: topColor,
+            avatarUrl: getReviewPlayerAvatarUrl(topColor),
+            capturedPieces:
+              topColor === 'w'
+                ? displayedCaptures.capturedByWhite
+                : displayedCaptures.capturedByBlack,
+            materialAdvantage:
+              topColor === 'w'
+                ? Math.max(0, boardPosition.materialDiffWhite)
+                : Math.max(0, -boardPosition.materialDiffWhite),
+            isActiveTurn: boardPosition.turn === topColor,
+          }}
+          rightPlayer={{
+            name: bottomColor === 'w' ? game.whiteName : game.blackName,
+            color: bottomColor,
+            avatarUrl: getReviewPlayerAvatarUrl(bottomColor),
+            capturedPieces:
+              bottomColor === 'w'
+                ? displayedCaptures.capturedByWhite
+                : displayedCaptures.capturedByBlack,
+            materialAdvantage:
+              bottomColor === 'w'
+                ? Math.max(0, boardPosition.materialDiffWhite)
+                : Math.max(0, -boardPosition.materialDiffWhite),
+            isActiveTurn: boardPosition.turn === bottomColor,
+          }}
+          currentPly={navCurrent}
+          totalPlies={navTotal}
+          inRetryMode={Boolean(retryTarget)}
+          canGoBackward={canGoBackward}
+          canGoForward={canGoForward}
+          isFiltered={Boolean(filteredPlies && filteredPlies.length > 0)}
+          onFirst={goFirstPly}
+          onPrev={goPrevPly}
+          onNext={goNextPly}
+          onLast={goLastPly}
+        />
       </div>
 
-      {/* Review sidebar: compact toolbar + stats + graph + worst moves + reduced move list */}
-      <div className="w-full flex-1 min-h-0 flex flex-col gap-2 overflow-y-auto lg:overflow-hidden">
-        {/* Compact toolbar inside right panel (never pushes board down) */}
-        <div className="shrink-0 flex items-center justify-between gap-1.5 rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] px-2.5 py-1.5">
-          <button
-            type="button"
-            onClick={onBack}
-            title={t.review.backToGame}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-xs font-medium cursor-pointer"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            {t.review.backShort}
-          </button>
-
-          <div className="flex items-center gap-1.5">
-            <label className="text-[11px] text-stone-500 dark:text-stone-400">
-              {t.review.depthLabel}
-            </label>
+      {/* Review sidebar: locked to left column height on desktop, zero scroll on mobile */}
+      <div
+        data-testid="review-sidebar-container"
+        className="w-full flex-1 min-h-0 overflow-hidden lg:overflow-visible lg:flex-none lg:relative lg:h-full"
+      >
+        <div className="h-full min-h-0 flex flex-col gap-1 lg:[@media(min-height:780px)]:gap-1.5 lg:absolute lg:inset-0 overflow-hidden">
+        {/* Compact toolbar inside right panel */}
+        <div
+          data-testid="review-toolbar"
+          className="shrink-0 flex flex-col lg:flex-row lg:items-center gap-1.5 rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-1.5 lg:px-2.5 lg:py-1"
+        >
+          <div className="grid grid-cols-2 lg:flex lg:items-center gap-1.5 lg:shrink-0">
             <select
-              value={depth}
+              data-testid="review-depth-select"
+              value={depthPreset}
               disabled={analyzing}
-              onChange={(e) => setDepth(Number(e.target.value))}
-              className="rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 px-1.5 py-1 text-xs"
+              onChange={(e) => setDepthPreset(e.target.value as ReviewDepthPreset)}
+              className="h-7 lg:h-auto w-full lg:w-auto min-w-0 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 px-2 py-0.5 lg:py-1 text-xs"
             >
-              <option value={8}>8</option>
-              <option value={10}>10</option>
-              <option value={12}>12</option>
+              <option value="fast">{t.review.depthPresets.fast}</option>
+              <option value="standard">{t.review.depthPresets.standard}</option>
+              <option value="deep">{t.review.depthPresets.deep}</option>
             </select>
             <button
               type="button"
               disabled={analyzing}
-              onClick={() => startAnalysis(depth)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+              onClick={() => startAnalysis(depthPreset)}
+              className="h-7 lg:h-auto inline-flex items-center justify-center gap-1 px-2 lg:px-2.5 py-0.5 lg:py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
             >
-              <Sparkles className="w-3.5 h-3.5" />
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
               {t.review.reanalyze}
             </button>
-            <button
-              type="button"
-              onClick={() => setFlipped((f) => !f)}
-              title={t.play.flipBoard}
-              className="p-1.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-1.5 min-w-0 lg:flex-1">
+            <div className="flex items-center gap-1.5 min-w-0 overflow-hidden">
+              <button
+                type="button"
+                data-testid="open-moves-modal-btn"
+                onClick={() => setMovesModalOpen(true)}
+                title={t.review.movesModalTitle}
+                className="h-7 lg:h-auto inline-flex items-center gap-1 px-2 py-0.5 lg:py-1 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-[11px] sm:text-xs font-medium whitespace-nowrap min-w-0 cursor-pointer"
+              >
+                <ListOrdered className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">
+                  {t.review.movesModalBtn} ({game.moves.length})
+                </span>
+              </button>
+              {!isDesktopReview && review && !analyzing && (
+                <button
+                  type="button"
+                  data-testid="open-stats-modal-btn"
+                  onClick={() => setStatsModalOpen(true)}
+                  title={t.review.statsTitle}
+                  className={`h-7 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] sm:text-xs font-medium whitespace-nowrap min-w-0 cursor-pointer ${
+                    categoryFilter
+                      ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                      : 'border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800'
+                  }`}
+                >
+                  <BarChart3 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                  <span className="truncate">{t.review.statsBtn}</span>
+                  {categoryFilter && (
+                    <span
+                      data-testid="mobile-filter-indicator"
+                      style={{ backgroundColor: CATEGORY_VISUALS[categoryFilter.category].hex }}
+                      className="w-2 h-2 rounded-full shrink-0"
+                    />
+                  )}
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                data-testid="export-annotated-pgn-btn"
+                disabled={!review}
+                onClick={handleExportAnnotatedPgn}
+                title={t.review.exportAnnotatedPgn}
+                className="h-7 w-7 lg:h-auto lg:w-auto inline-flex items-center justify-center lg:p-1.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-40 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                data-testid="ai-settings-btn"
+                onClick={() => setAiModalOpen(true)}
+                title={t.review.aiSettings}
+                className={`h-7 w-7 lg:h-auto lg:w-auto inline-flex items-center justify-center lg:p-1.5 rounded-lg border cursor-pointer ${
+                  isAiConfigured(aiConfig)
+                    ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                    : 'border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800'
+                }`}
+              >
+                <Bot className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setFlipped((f) => !f)}
+                title={t.play.flipBoard}
+                className="h-7 w-7 lg:h-auto lg:w-auto inline-flex items-center justify-center lg:p-1.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         </div>
 
@@ -420,7 +1287,7 @@ export function ReviewView({ game, onGameUpdated, onBack }: ReviewViewProps) {
             data-testid="review-progress-banner"
             className="shrink-0 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 space-y-1.5"
           >
-            <div className="flex items-center justify-between text-xs font-medium">
+            <div className="flex items-center justify-between text-xs sm:text-sm font-medium">
               <span>{t.review.analyzing}</span>
               <div className="flex items-center gap-2.5">
                 <span className="font-mono">
@@ -446,18 +1313,28 @@ export function ReviewView({ game, onGameUpdated, onBack }: ReviewViewProps) {
             </div>
           </div>
         )}
-          {/* Retry mode panel */}
-          {retryTarget && (
-            <div
-              data-testid="retry-panel"
-              className="shrink-0 rounded-xl border-2 border-amber-500/70 bg-amber-500/10 p-3 space-y-2"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-xs sm:text-sm font-bold flex items-center gap-1.5">
-                  <RotateCcw className="w-3.5 h-3.5 text-amber-500" />
-                  {t.review.tryAlternative}: {retryTarget.moveNumber}
-                  {retryTarget.color === 'w' ? '.' : '...'} {retryTarget.san}
-                </h3>
+
+        {/* Retry mode panel */}
+        {retryTarget && (
+          <div
+            data-testid="retry-panel"
+            className="shrink-0 rounded-xl border-2 border-amber-500/70 bg-amber-500/10 p-3.5 space-y-2.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold flex items-center gap-1.5">
+                <RotateCcw className="w-4 h-4 text-amber-500" />
+                {t.review.tryAlternative}: {retryTarget.moveNumber}
+                {retryTarget.color === 'w' ? '.' : '...'} {retryTarget.san}
+              </h3>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="retry-reset-btn"
+                  onClick={() => enterRetryMode(retryTarget)}
+                  className="px-2.5 py-1 rounded-lg border border-stone-400 dark:border-stone-600 hover:bg-stone-200 dark:hover:bg-stone-800 text-xs font-medium cursor-pointer"
+                >
+                  {t.review.retryReset}
+                </button>
                 <button
                   type="button"
                   data-testid="back-to-review-btn"
@@ -467,208 +1344,389 @@ export function ReviewView({ game, onGameUpdated, onBack }: ReviewViewProps) {
                   {t.review.backToReview}
                 </button>
               </div>
-              <p className="text-xs sm:text-sm text-stone-700 dark:text-stone-200">{t.review.retryPrompt}</p>
-
-              {retryBusy && (
-                <p className="text-xs font-medium text-amber-600 dark:text-amber-400">
-                  {t.review.evaluatingAttempt}
-                </p>
-              )}
-
-              {retryEval && retryPlayedSan && (
-                <div
-                  data-testid="retry-feedback"
-                  className="rounded-lg bg-white/80 dark:bg-stone-900/90 p-2.5 text-xs sm:text-sm space-y-1 border border-stone-300 dark:border-stone-700"
-                >
-                  <p className="font-semibold">
-                    {retryPlayedSan} ({formatScore(retryEval.scoreAfter)})
-                  </p>
-                  <p className="text-stone-700 dark:text-stone-300">
-                    {t.review.attemptOutcome[retryEval.outcome]}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => enterRetryMode(retryTarget)}
-                    className="text-xs text-emerald-600 dark:text-emerald-400 underline mt-0.5 cursor-pointer"
-                  >
-                    {t.review.tryAlternative}
-                  </button>
-                </div>
-              )}
             </div>
-          )}
+            <p className="text-xs sm:text-sm text-stone-700 dark:text-stone-200">
+              {retryLine.length > 0 ? t.review.retryContinueHint : t.review.retryPrompt}
+            </p>
 
-          {/* Accuracy, Category Statistics & Eval Graph */}
-          {review && !retryTarget && (
-            <>
+            {retryLine.length > 0 && (
+              <div
+                data-testid="retry-line"
+                className="rounded-lg bg-white/75 dark:bg-stone-900/75 border border-stone-300 dark:border-stone-700 px-2.5 py-1.5 font-mono text-xs sm:text-[13px] text-stone-800 dark:text-stone-100 leading-relaxed"
+              >
+                {retryLine
+                  .map((m) => `${m.moveNumber}${m.color === 'w' ? '.' : '...'} ${m.san}`)
+                  .join(' ')}
+              </div>
+            )}
+
+            {retryBusy && (
+              <p className="text-xs sm:text-sm font-medium text-amber-600 dark:text-amber-400">
+                {retryBotThinking ? t.review.retryBotThinking : t.review.evaluatingAttempt}
+              </p>
+            )}
+
+            {retryEval && retryPlayedSan && (
+              <div
+                data-testid="retry-feedback"
+                className="rounded-lg bg-white/80 dark:bg-stone-900/90 p-3 text-xs sm:text-sm space-y-1.5 border border-stone-300 dark:border-stone-700"
+              >
+                <p className="font-semibold">
+                  {retryPlayedSan} ({formatScore(retryCurrentScore ?? retryEval.scoreAfter)})
+                </p>
+                <p className="text-stone-700 dark:text-stone-300">
+                  {t.review.attemptOutcome[retryEval.outcome]}
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Accuracy, Category Statistics (inline on desktop, modal button on mobile), Eval Graph & AI Coach */}
+        {review && !retryTarget && (
+          <>
+            {isDesktopReview && (
               <div className="shrink-0">
                 <ReviewStatsCard
                   review={review}
                   variant="sidebar"
                   whiteLabel={game.whiteName}
                   blackLabel={game.blackName}
+                  activeFilter={categoryFilter}
+                  onSelectFilter={handleSelectCategoryFilter}
                 />
               </div>
+            )}
 
-              <div className="shrink-0">
-                <EvalChart
-                  compact
-                  points={review.evalGraph}
-                  activePly={activePly}
-                  worstPlies={worstPliesSet}
-                  onSelectPly={(ply) => {
-                    setRetryTarget(null);
-                    setRetryFen(null);
-                    setActivePly(ply);
-                  }}
-                  footerRight={
-                    displayedMoveForCard ? (
-                      <>
-                        <MoveCategoryBadge
-                          compact
-                          showLabel={false}
-                          category={
-                            displayedMoveForCard.category ??
-                            classifyMove({
-                              winBefore: displayedMoveForCard.winBefore,
-                              winAfter: displayedMoveForCard.winAfter,
-                              winLoss: displayedMoveForCard.winLoss,
-                              playedBestMove: Boolean(
-                                displayedMoveForCard.bestMoveUci &&
-                                  displayedMoveForCard.uci === displayedMoveForCard.bestMoveUci,
-                              ),
-                            })
-                          }
-                        />
-                        <span className="text-[11px] text-stone-400">
-                          {t.review.bestMove}:{' '}
-                          <strong className="font-mono text-emerald-400">
-                            {displayedMoveForCard.bestMoveUci ?? '—'}
-                          </strong>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => enterRetryMode(displayedMoveForCard)}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500 hover:bg-amber-400 text-stone-950 text-[11px] font-semibold cursor-pointer"
-                        >
-                          <RotateCcw className="w-3 h-3" />
-                          {t.review.tryAlternative}
-                        </button>
-                      </>
-                    ) : undefined
-                  }
-                />
-              </div>
+            <div className="shrink-0">
+              <EvalChart
+                compact
+                points={review.evalGraph}
+                activePly={activePly}
+                moves={review.moves}
+                turningPointPly={review.turningPointPly}
+                onSelectPly={selectPlyClean}
+                footerRight={
+                  displayedMoveForCard ? (
+                    <>
+                      <MoveCategoryBadge
+                        compact
+                        truncateLabel
+                        category={
+                          displayedMoveForCard.category ??
+                          classifyMove({
+                            winBefore: displayedMoveForCard.winBefore,
+                            winAfter: displayedMoveForCard.winAfter,
+                            winLoss: displayedMoveForCard.winLoss,
+                            playedBestMove: Boolean(
+                              displayedMoveForCard.bestMoveUci &&
+                              displayedMoveForCard.uci === displayedMoveForCard.bestMoveUci,
+                            ),
+                          })
+                        }
+                      />
+                      <span className="inline-flex items-center gap-1 px-1.5 sm:px-2 py-0.5 rounded-md text-[11px] sm:text-xs leading-tight whitespace-nowrap shrink-0 border border-stone-300 dark:border-[#3d3933] bg-stone-100 dark:bg-[#2a2723] text-stone-700 dark:text-[#c7c2b8]">
+                        {t.review.bestMove}:{' '}
+                        <strong className="font-mono text-emerald-600 dark:text-emerald-400">
+                          {displayedMoveForCard.bestMoveSan ??
+                            displayedMoveForCard.bestMoveUci ??
+                            '—'}
+                        </strong>
+                      </span>
+                    </>
+                  ) : undefined
+                }
+              />
+            </div>
 
-              {/* 3 Worst Moves */}
+            {/* Coach / AI Explanation Card (stretches down to match bottom of board controls) */}
+            {displayedMoveForCard && (
               <div
-                data-testid="worst-moves-card"
-                className="shrink-0 rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-2.5 space-y-1.5"
+                data-testid="coach-card"
+                className="flex-1 min-h-0 overflow-hidden flex flex-col rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] px-2 py-1.5 gap-1"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-xs sm:text-sm font-bold flex items-center gap-1.5">
-                    <AlertTriangle className="w-3.5 h-3.5 text-rose-500" />
-                    {t.review.worstThreeTitle}
-                  </h2>
-                  <div className="flex gap-1 text-[11px]">
-                    {(
-                      [
-                        ['both', t.review.filterBoth],
-                        ['w', t.review.filterWhite],
-                        ['b', t.review.filterBlack],
-                      ] as const
-                    ).map(([key, label]) => (
+                <div
+                  data-testid="coach-card-header"
+                  className="shrink-0 flex flex-nowrap lg:flex-wrap items-center justify-between gap-1.5"
+                >
+                  <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 flex-1 overflow-hidden">
+                    <MoveCategoryBadge
+                      compact
+                      truncateLabel={!isDesktopReview}
+                      category={displayedMoveForCard.category ?? 'good'}
+                    />
+                    <span className="font-mono text-xs sm:text-sm font-bold whitespace-nowrap shrink-0">
+                      {displayedMoveForCard.moveNumber}
+                      {displayedMoveForCard.color === 'w' ? '.' : '...'}{' '}
+                      {displayedMoveForCard.san}
+                    </span>
+                    <span className="font-mono text-[11px] sm:text-xs text-stone-500 dark:text-stone-400 whitespace-nowrap shrink-0">
+                      ({formatScore(displayedMoveForCard.evalAfter)})
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      data-testid="ai-explain-move-btn"
+                      disabled={aiBusy || aiBatchBusy}
+                      onClick={() => void explainSingleMoveWithAi(displayedMoveForCard)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-indigo-500/40 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-[11px] font-semibold whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Bot className="w-3 h-3 shrink-0" />
+                      {aiBusy ? t.review.explainingWithAi : t.review.explainWithAi}
+                    </button>
+                    {isDesktopReview && (
                       <button
-                        key={key}
                         type="button"
-                        onClick={() => setWorstFilter(key)}
-                        className={`px-2 py-0.5 rounded border cursor-pointer ${
-                          worstFilter === key
-                            ? 'bg-emerald-600 text-white border-emerald-600'
-                            : 'border-stone-300 dark:border-stone-700'
-                        }`}
+                        data-testid="ai-explain-key-moments-btn"
+                        disabled={aiBusy || aiBatchBusy || keyMoments.length === 0}
+                        onClick={() => void handleExplainKeyMomentsBatch()}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-[11px] font-medium whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
                       >
-                        {label}
+                        <Sparkles className="w-3 h-3 shrink-0" />
+                        {t.review.explainKeyMoments}
                       </button>
-                    ))}
+                    )}
                   </div>
                 </div>
 
-                {worstMoves.length === 0 ? (
-                  <p className="text-xs text-stone-500 dark:text-stone-400">{t.review.noBlunders}</p>
-                ) : (
-                  <div className="space-y-1">
-                    {worstMoves.map((wm) => (
-                      <div
-                        key={wm.ply}
-                        data-testid={`worst-move-${wm.ply}`}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-stone-900/70 px-2.5 py-1.5 text-xs"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRetryTarget(null);
-                            setRetryFen(null);
-                            setActivePly(Math.max(0, wm.ply - 1));
-                          }}
-                          className="text-left flex-1 flex flex-wrap items-center gap-1.5 cursor-pointer"
-                        >
-                          <span className="inline-block min-w-[4.75rem] font-mono font-bold text-rose-500">
-                            {wm.moveNumber}
-                            {wm.color === 'w' ? '.' : '...'} {wm.san}
-                          </span>
-                          <MoveCategoryBadge
-                            compact
-                            category={
-                              wm.category ??
-                              classifyMove({
-                                winBefore: wm.winBefore,
-                                winAfter: wm.winAfter,
-                                winLoss: wm.winLoss,
-                                playedBestMove: Boolean(
-                                  wm.bestMoveUci && wm.uci === wm.bestMoveUci,
-                                ),
-                              })
-                            }
-                          />
-                          <span className="text-[11px] text-stone-600 dark:text-stone-400">
-                            {t.review.bestMove}:{' '}
-                            <strong className="font-mono text-emerald-600 dark:text-emerald-400">
-                              {wm.bestMoveUci ?? '—'}
-                            </strong>{' '}
-                            (-{wm.winLoss}%)
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          data-testid={`retry-worst-${wm.ply}`}
-                          onClick={() => enterRetryMode(wm)}
-                          className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-600 dark:text-amber-400 hover:bg-amber-500/30 text-[11px] font-semibold cursor-pointer"
-                        >
-                          {t.review.tryAlternative}
-                        </button>
-                      </div>
-                    ))}
-                  </div>
+                {localExplanation && (
+                  <p
+                    data-testid="move-local-explanation"
+                    className="shrink-0 text-xs text-stone-700 dark:text-stone-200 leading-snug"
+                  >
+                    {localExplanation}
+                  </p>
                 )}
-              </div>
-            </>
-          )}
 
-          {/* Reduced MoveList box so review summary & graph stay spacious */}
-          <div className="hidden lg:flex shrink-0 h-20 xl:h-24 flex-col rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-2 gap-1 overflow-hidden">
-            <MoveList
+                {/* Always-visible fixed AI response box (fills space down to the question input) */}
+                <div
+                  data-testid="ai-response-box"
+                  className="flex-1 min-h-0 overflow-y-auto rounded-lg border border-indigo-500/25 bg-stone-50/80 dark:bg-stone-900/60 p-1.5 space-y-1"
+                >
+                  {aiError && <p className="text-xs text-rose-500">{aiError}</p>}
+
+                  {(aiBusy || aiBatchBusy || questionBusy) && (
+                    <p className="text-xs font-medium text-indigo-600 dark:text-indigo-300">
+                      {questionBusy ? t.review.verifyingLine : t.review.explainingWithAi}
+                    </p>
+                  )}
+
+                  {activeAiEntry && (
+                    <div data-testid="ai-move-explanation" className="space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span
+                          data-testid="ai-generated-badge"
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-600 text-white font-bold uppercase tracking-wider"
+                        >
+                          {t.review.generatedByAi}
+                        </span>
+                        <span className="font-mono text-stone-500 dark:text-stone-400">
+                          {t.review.engineEvalLabel}: {activeAiEntry.engineEval} · {activeAiEntry.model}
+                        </span>
+                      </div>
+                      <p className="text-sm text-stone-800 dark:text-stone-100 leading-relaxed">
+                        {activeAiEntry.text}
+                      </p>
+                    </div>
+                  )}
+
+                  {questionAnswer && (
+                    <div
+                      data-testid="ai-question-answer"
+                      className="rounded-lg border border-stone-200 dark:border-stone-700 bg-white/80 dark:bg-stone-950/70 p-2 space-y-1 text-xs"
+                    >
+                      {questionAnswer.verifiedCandidate && (
+                        <div className="flex flex-wrap items-center justify-between gap-1 text-emerald-700 dark:text-emerald-300 font-medium">
+                          <span>
+                            {t.review.stockfishVerifiedLabel}:{' '}
+                            <strong className="font-mono">
+                              {questionAnswer.verifiedCandidate.san}
+                            </strong>{' '}
+                            ({questionAnswer.verifiedCandidate.evalText})
+                          </span>
+                          <span className="font-mono text-[11px] text-stone-500 dark:text-stone-400">
+                            {questionAnswer.verifiedCandidate.lineSan.join(' ')}
+                          </span>
+                        </div>
+                      )}
+                      {questionAnswer.aiText && (
+                        <p className="text-sm text-stone-800 dark:text-stone-100 leading-relaxed">
+                          <span className="inline-block mr-1.5 px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold uppercase">
+                            {t.review.generatedByAi}
+                          </span>
+                          {questionAnswer.aiText}
+                        </p>
+                      )}
+                      {questionAnswer.error && (
+                        <p className="text-rose-500">{questionAnswer.error}</p>
+                      )}
+                    </div>
+                  )}
+
+                  {!aiError &&
+                    !aiBusy &&
+                    !aiBatchBusy &&
+                    !questionBusy &&
+                    !activeAiEntry &&
+                    !questionAnswer && (
+                      <p className="text-xs text-stone-500 dark:text-stone-400 leading-relaxed">
+                        {t.review.aiResponsePlaceholder}
+                      </p>
+                    )}
+                </div>
+
+                {/* Ask about a position / candidate line (verified by Stockfish first) */}
+                <form
+                  data-testid="ai-question-form"
+                  onSubmit={(e) => void handleAskQuestion(e)}
+                  className="shrink-0 flex items-center gap-1.5"
+                >
+                  <input
+                    type="text"
+                    data-testid="ai-question-input"
+                    value={questionInput}
+                    onChange={(e) => setQuestionInput(e.target.value)}
+                    placeholder={t.review.askQuestionPlaceholder}
+                    className="flex-1 min-w-0 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 px-2.5 py-1 text-xs"
+                  />
+                  <button
+                    type="submit"
+                    data-testid="ai-question-submit"
+                    disabled={questionBusy || !questionInput.trim()}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-stone-800 dark:bg-stone-700 hover:bg-stone-700 text-white text-xs font-semibold disabled:opacity-40 cursor-pointer shrink-0"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    {t.review.askQuestionBtn}
+                  </button>
+                </form>
+              </div>
+            )}
+
+            <ReviewActionDock
               moves={game.moves}
-              activePly={activePly}
-              onSelectPly={(ply) => {
-                setRetryTarget(null);
-                setRetryFen(null);
-                setActivePly(ply);
+              reviewedMoves={review?.moves}
+              activePly={navBasePly}
+              totalPlies={game.moves.length}
+              inRetryMode={Boolean(retryTarget)}
+              isSequencePlaying={Boolean(sequencePlayback)}
+              canRetry={Boolean(displayedMoveForCard)}
+              canShowBest={Boolean(
+                displayedMoveForCard &&
+                  ((displayedMoveForCard.pvUci && displayedMoveForCard.pvUci.length > 0) ||
+                    displayedMoveForCard.bestMoveUci),
+              )}
+              hasNextImportant={keyMoments.some((p) => p > navBasePly)}
+              showActionButtons={isDesktopReview}
+              filteredPlies={filteredPlies}
+              activeFilter={categoryFilter}
+              onClearFilter={() => setCategoryFilter(null)}
+              canNext={canGoForward}
+              onSelectPly={selectPlyClean}
+              onRetry={() => {
+                if (displayedMoveForCard) {
+                  enterRetryMode(displayedMoveForCard);
+                }
               }}
-              emptyText={t.play.noMovesYet}
+              onToggleBest={handleToggleSequence}
+              onNext={goNextPly}
+              onNextImportant={jumpNextKeyMoment}
+            />
+          </>
+        )}
+        </div>
+      </div>
+
+      {/* Moves List Modal */}
+      {movesModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-3"
+          onClick={() => setMovesModalOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            data-testid="moves-modal"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md max-h-[75dvh] flex flex-col rounded-2xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#1f1d1a] p-4 shadow-2xl space-y-3"
+          >
+            <div className="shrink-0 flex items-center justify-between gap-2">
+              <h2 className="text-base font-bold flex items-center gap-2">
+                <ListOrdered className="w-4 h-4 text-emerald-500" />
+                {t.review.movesModalTitle}
+              </h2>
+              <button
+                type="button"
+                data-testid="close-moves-modal-btn"
+                aria-label={t.review.closeMovesModal}
+                onClick={() => setMovesModalOpen(false)}
+                className="p-1.5 rounded-lg text-stone-500 hover:bg-stone-200 dark:hover:bg-stone-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 min-h-0 flex flex-col">
+              <MoveList
+                moves={game.moves}
+                activePly={activePly}
+                onSelectPly={(ply) => {
+                  selectPlyClean(ply);
+                  setMovesModalOpen(false);
+                }}
+                emptyText={t.play.noMovesYet}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Review Statistics Modal */}
+      {!isDesktopReview && statsModalOpen && review && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-3"
+          onClick={() => setStatsModalOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            data-testid="review-stats-modal"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md max-h-[calc(100dvh-24px)] overflow-y-auto rounded-2xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#1f1d1a] p-4 shadow-2xl space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-bold flex items-center gap-2">
+                <BarChart3 className="w-4 h-4 text-emerald-500" />
+                {t.review.statsTitle}
+              </h2>
+              <button
+                type="button"
+                data-testid="close-stats-modal-btn"
+                aria-label={t.review.closeMovesModal}
+                onClick={() => setStatsModalOpen(false)}
+                className="p-1.5 rounded-lg text-stone-500 hover:bg-stone-200 dark:hover:bg-stone-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <ReviewStatsCard
+              review={review}
+              variant="modal"
+              whiteLabel={game.whiteName}
+              blackLabel={game.blackName}
+              activeFilter={categoryFilter}
+              onSelectFilter={handleSelectCategoryFilter}
             />
           </div>
-      </div>
+        </div>
+      )}
+
+      {aiModalOpen && (
+        <AIConfigModal
+          initialConfig={aiConfig}
+          onSave={(next) => setAiConfig(next)}
+          onClose={() => setAiModalOpen(false)}
+        />
+      )}
     </div>
   );
 }
