@@ -19,6 +19,11 @@ export interface StoredGame {
   moves: MoveRecord[];
   gameOver: GameOverState;
   review?: BasicGameReview;
+  remoteId?: string;
+  syncedAt?: string;
+  reviewStatus?: 'pending' | 'completed';
+  shareId?: string | null;
+  isShared?: boolean;
 }
 
 export interface CachedAiExplanation {
@@ -83,7 +88,19 @@ export async function updateGameReview(id: string, review: BasicGameReview): Pro
   if (!existing) {
     return;
   }
-  await db.put('games', { ...existing, review });
+  await db.put('games', { ...existing, review, reviewStatus: 'completed' });
+}
+
+export async function updateGameSyncMeta(
+  id: string,
+  patch: Partial<Pick<StoredGame, 'remoteId' | 'syncedAt' | 'reviewStatus' | 'shareId' | 'isShared'>>,
+): Promise<void> {
+  const db = await getDb();
+  const existing = await db.get('games', id);
+  if (!existing) {
+    return;
+  }
+  await db.put('games', { ...existing, ...patch });
 }
 
 export async function deleteGame(id: string): Promise<void> {
