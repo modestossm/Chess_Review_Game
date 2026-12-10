@@ -2,13 +2,18 @@
 chess.seudominio.com {
     encode gzip zstd
 
-    # Etapas futuras (backend + WebSocket):
-    # handle /api/* {
-    #     reverse_proxy chess-review-api:3000
-    # }
-    # handle /ws/* {
-    #     reverse_proxy chess-review-api:3000
-    # }
+    handle /api/* {
+        reverse_proxy chess-review-api:3000
+    }
+
+    handle /health {
+        reverse_proxy chess-review-api:3000
+    }
+
+    # Etapa 4 (WebSocket multiplayer):
+    handle /ws/* {
+        reverse_proxy chess-review-api:3000
+    }
 
     handle {
         reverse_proxy chess-review-web:80

@@ -1,0 +1,41 @@
+FROM node:24-alpine AS builder
+WORKDIR /app
+
+RUN corepack enable
+
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml .npmrc tsconfig.base.json ./
+COPY apps/server/package.json ./apps/server/package.json
+COPY apps/web/package.json ./apps/web/package.json
+COPY packages/chess-core/package.json ./packages/chess-core/package.json
+COPY packages/engine-adapter/package.json ./packages/engine-adapter/package.json
+COPY packages/review-core/package.json ./packages/review-core/package.json
+
+RUN pnpm install --frozen-lockfile
+
+COPY apps/server ./apps/server
+COPY packages ./packages
+
+RUN pnpm --filter @chess/server build
+
+FROM node:24-alpine AS runner
+WORKDIR /app
+ENV NODE_ENV=production
+
+RUN addgroup -S chess && adduser -S chess -G chess
+
+COPY --from=builder /app/package.json ./package.json
+COPY --from=builder /app/pnpm-workspace.yaml ./pnpm-workspace.yaml
+COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/apps/server/package.json ./apps/server/package.json
+COPY --from=builder /app/apps/server/node_modules ./apps/server/node_modules
+COPY --from=builder /app/apps/server/dist ./apps/server/dist
+COPY --from=builder /app/apps/server/drizzle ./apps/server/drizzle
+COPY --from=builder /app/packages ./packages
+
+USER chess
+EXPOSE 3000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD wget -q -O - http://127.0.0.1:3000/health >/dev/null || exit 1
+
+CMD ["node", "apps/server/dist/index.js"]

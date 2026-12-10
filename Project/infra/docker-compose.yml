@@ -5,9 +5,76 @@ services:
       dockerfile: infra/Dockerfile.web
     container_name: chess-review-web
     restart: unless-stopped
+    mem_limit: 96m
     networks:
       - proxy-network
+
+  api:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.server
+    container_name: chess-review-api
+    restart: unless-stopped
+    mem_limit: 256m
+    depends_on:
+      postgres-chess:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3000
+      DATABASE_URL: postgres://${POSTGRES_USER:-chess}:${POSTGRES_PASSWORD}@postgres-chess:5432/${POSTGRES_DB:-chess_review}
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_ACCESS_TTL_SECONDS: ${JWT_ACCESS_TTL_SECONDS:-900}
+      REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-30}
+      APP_ORIGIN: ${APP_ORIGIN}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      AUTO_MIGRATE: ${AUTO_MIGRATE:-true}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-console}
+      EMAIL_FROM: ${EMAIL_FROM:-Chess Review <no-reply@chessreview.local>}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+    networks:
+      - proxy-network
+      - chess-internal
+
+  postgres-chess:
+    image: postgres:17-alpine
+    container_name: chess-review-postgres
+    restart: unless-stopped
+    mem_limit: 448m
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-chess}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-chess_review}
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - max_connections=30
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=32MB
+    volumes:
+      - postgres_chess_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-chess} -d ${POSTGRES_DB:-chess_review}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - chess-internal
+
+volumes:
+  postgres_chess_data:
 
 networks:
   proxy-network:
     external: true
+  chess-internal:
+    internal: true
