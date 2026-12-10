@@ -1,0 +1,964 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  getBoardPosition,
+  getCapturedPiecesFromMoves,
+  type Color,
+  type GameOverReason,
+  type PieceType,
+  type Square,
+} from '@chess/chess-core';
+import {
+  Clock,
+  Copy,
+  Flag,
+  Globe,
+  Handshake,
+  Link2,
+  RefreshCw,
+  RotateCcw,
+  Sparkles,
+  Swords,
+  Trophy,
+  Users,
+  WifiOff,
+} from 'lucide-react';
+import { ChessBoard } from '../components/ChessBoard';
+import { MoveList } from '../components/MoveList';
+import { PlayerBar } from '../components/PlayerBar';
+import { useAuth } from '../contexts/AuthContext';
+import { useI18n } from '../i18n/I18nContext';
+import {
+  RealtimeSocket,
+  createPrivateRoomApi,
+  ensureGuestSession,
+  getMyRankingsApi,
+  joinPrivateRoomApi,
+  loadSavedGuestSession,
+  type OnlineMatchState,
+  type TimeControlKey,
+  type UserRankingsResponse,
+} from '../services/realtimeClient';
+import { soundService } from '../services/sound';
+import { saveGame, type StoredGame } from '../services/storage';
+
+interface OnlineViewProps {
+  initialRoomCode?: string | null;
+  onConsumeInitialRoomCode?: () => void;
+  onOpenReview: (game: StoredGame) => void;
+  onOpenAccountModal: () => void;
+}
+
+const TIME_CONTROL_OPTIONS: Array<{
+  key: TimeControlKey;
+  label: string;
+  category: 'bullet' | 'blitz' | 'rapid' | 'casual';
+}> = [
+  { key: '1+0', label: '1+0', category: 'bullet' },
+  { key: '2+1', label: '2+1', category: 'bullet' },
+  { key: '3+2', label: '3+2', category: 'blitz' },
+  { key: '5+0', label: '5+0', category: 'blitz' },
+  { key: '10+0', label: '10+0', category: 'rapid' },
+  { key: '15+10', label: '15+10', category: 'rapid' },
+  { key: 'unlimited', label: '∞', category: 'casual' },
+];
+
+function formatClock(ms: number | null): string {
+  if (ms === null) {
+    return '∞';
+  }
+  const clamped = Math.max(0, ms);
+  const totalSeconds = Math.ceil(clamped / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (clamped < 10_000 && clamped > 0) {
+    const tenths = Math.floor((clamped % 1000) / 100);
+    return `${minutes}:${String(seconds).padStart(2, '0')}.${tenths}`;
+  }
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
+
+export function OnlineView({
+  initialRoomCode,
+  onConsumeInitialRoomCode,
+  onOpenReview,
+  onOpenAccountModal,
+}: OnlineViewProps) {
+  const { t } = useI18n();
+  const { user } = useAuth();
+
+  const [selectedTc, setSelectedTc] = useState<TimeControlKey>('3+2');
+  const [guestName, setGuestName] = useState<string>(
+    () => loadSavedGuestSession()?.displayName ?? '',
+  );
+  const [joinCodeInput, setJoinCodeInput] = useState<string>('');
+  const [rankings, setRankings] = useState<UserRankingsResponse['ratings'] | null>(null);
+
+  const [wsConnected, setWsConnected] = useState<boolean>(false);
+  const [participantKey, setParticipantKey] = useState<string | null>(null);
+  const [searchingTc, setSearchingTc] = useState<TimeControlKey | null>(null);
+  const [match, setMatch] = useState<OnlineMatchState | null>(null);
+  const [inspectPly, setInspectPly] = useState<number | null>(null);
+  const [flippedOverride, setFlippedOverride] = useState<boolean | null>(null);
+  const [inviteCopied, setInviteCopied] = useState<boolean>(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState<boolean>(false);
+  const [opponentDisconnectedMsg, setOpponentDisconnectedMsg] = useState<boolean>(false);
+
+  const [displayClocks, setDisplayClocks] = useState<{
+    white: number | null;
+    black: number | null;
+  }>({ white: null, black: null });
+
+  const socketRef = useRef<RealtimeSocket | null>(null);
+  const tokenRef = useRef<string | null>(null);
+  const prevMovesLenRef = useRef<number>(0);
+  const prevStatusRef = useRef<string | null>(null);
+
+  // Load rankings when signed in
+  useEffect(() => {
+    if (!user) {
+      setRankings(null);
+      return;
+    }
+    let active = true;
+    getMyRankingsApi()
+      .then((res) => {
+        if (active) setRankings(res.ratings);
+      })
+      .catch(() => {
+        if (active) setRankings(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user, match?.status]);
+
+  const connectSocket = useCallback(async (ensureGuestIfNeeded: boolean): Promise<RealtimeSocket> => {
+    if (!user && ensureGuestIfNeeded) {
+      const guest = await ensureGuestSession(guestName);
+      tokenRef.current = guest.token;
+    } else if (user) {
+      tokenRef.current = null;
+    }
+
+    if (socketRef.current) {
+      return socketRef.current;
+    }
+
+    const sock = new RealtimeSocket(
+      () => tokenRef.current,
+      (msg) => {
+        if (msg.type === 'connected') {
+          setParticipantKey(`${msg.participant.kind}:${msg.participant.id}`);
+          return;
+        }
+        if (msg.type === 'queue:waiting') {
+          setSearchingTc(msg.timeControlKey);
+          setErrorMsg(null);
+          return;
+        }
+        if (msg.type === 'queue:left') {
+          setSearchingTc(null);
+          return;
+        }
+        if (msg.type === 'queue:matched') {
+          setSearchingTc(null);
+          setMatch(msg.match);
+          setInspectPly(null);
+          setFlippedOverride(null);
+          setOpponentDisconnectedMsg(false);
+          setErrorMsg(null);
+          return;
+        }
+        if (msg.type === 'match:state') {
+          setMatch(msg.match);
+          setInspectPly(null);
+          setErrorMsg(null);
+          if (msg.match.white.connected && msg.match.black?.connected) {
+            setOpponentDisconnectedMsg(false);
+          }
+          return;
+        }
+        if (msg.type === 'player:disconnected') {
+          setOpponentDisconnectedMsg(true);
+          return;
+        }
+        if (msg.type === 'player:reconnected') {
+          setOpponentDisconnectedMsg(false);
+          return;
+        }
+        if (msg.type === 'rematch:created') {
+          setOpponentDisconnectedMsg(false);
+          setFlippedOverride(null);
+          setInspectPly(null);
+          if (msg.match) {
+            setMatch(msg.match);
+          } else {
+            socketRef.current?.send({ type: 'room:join', roomCode: msg.roomCode });
+          }
+          return;
+        }
+        if (msg.type === 'error') {
+          setErrorMsg(msg.message);
+        }
+      },
+      (connected) => {
+        setWsConnected(connected);
+      },
+    );
+
+    socketRef.current = sock;
+    sock.connect();
+    return sock;
+  }, [guestName, user]);
+
+  // Reconnect socket cleanly when auth user changes
+  useEffect(() => {
+    if (socketRef.current) {
+      socketRef.current.close();
+      socketRef.current = null;
+    }
+    if (user) {
+      void connectSocket(false);
+    }
+    return () => {
+      socketRef.current?.close();
+      socketRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
+
+  // Auto-join initial ?room=CODE
+  useEffect(() => {
+    if (!initialRoomCode) return;
+    const code = initialRoomCode.trim().toUpperCase();
+    onConsumeInitialRoomCode?.();
+    if (!code) return;
+
+    void (async () => {
+      setBusy(true);
+      setErrorMsg(null);
+      try {
+        let guestToken: string | undefined;
+        if (!user) {
+          const guest = await ensureGuestSession(guestName);
+          guestToken = guest.token;
+          tokenRef.current = guest.token;
+        }
+        const joined = await joinPrivateRoomApi(code, guestToken);
+        setMatch(joined);
+        const sock = await connectSocket(!user);
+        setTimeout(() => {
+          sock.send({ type: 'room:join', roomCode: joined.roomCode });
+        }, 150);
+      } catch (err) {
+        setErrorMsg((err as Error)?.message ?? 'Failed to join room');
+      } finally {
+        setBusy(false);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialRoomCode]);
+
+  // Play standard chess sounds only (NEVER !! or ?? sounds during online games)
+  useEffect(() => {
+    if (!match) {
+      prevMovesLenRef.current = 0;
+      prevStatusRef.current = null;
+      return;
+    }
+
+    const prevLen = prevMovesLenRef.current;
+    const prevStatus = prevStatusRef.current;
+    prevMovesLenRef.current = match.moves.length;
+    prevStatusRef.current = match.status;
+
+    if (
+      prevStatus === 'in_progress' &&
+      (match.status === 'finished' || match.status === 'abandoned' || match.status === 'aborted')
+    ) {
+      soundService.playGameEnd();
+      return;
+    }
+
+    if (match.moves.length > prevLen && match.moves.length > 0) {
+      const last = match.moves[match.moves.length - 1]!;
+      const pos = getBoardPosition(last.fenAfter);
+      if (pos.isCheck) {
+        soundService.playCheck();
+      } else if (last.flags.includes('k') || last.flags.includes('q')) {
+        soundService.playCastle();
+      } else if (last.flags.includes('c') || last.flags.includes('e')) {
+        soundService.playCapture();
+      } else {
+        soundService.playMove();
+      }
+    }
+  }, [match]);
+
+  // Smooth client-side clock countdown synced to authoritative server clock snapshots
+  useEffect(() => {
+    if (!match) {
+      setDisplayClocks({ white: null, black: null });
+      return;
+    }
+    setDisplayClocks({ white: match.whiteTimeMs, black: match.blackTimeMs });
+
+    if (
+      match.status !== 'in_progress' ||
+      match.initialTimeMs === null ||
+      match.moves.length === 0
+    ) {
+      return;
+    }
+
+    const syncedAt = Date.now();
+    const baseWhite = match.whiteTimeMs ?? 0;
+    const baseBlack = match.blackTimeMs ?? 0;
+    const activeTurn = match.turn;
+
+    const timer = setInterval(() => {
+      const elapsed = Math.max(0, Date.now() - syncedAt);
+      setDisplayClocks({
+        white: activeTurn === 'w' ? Math.max(0, baseWhite - elapsed) : baseWhite,
+        black: activeTurn === 'b' ? Math.max(0, baseBlack - elapsed) : baseBlack,
+      });
+    }, 100);
+
+    return () => clearInterval(timer);
+  }, [match]);
+
+  const myColor: Color | null = useMemo(() => {
+    if (!match || !participantKey) return null;
+    if (match.white.key === participantKey) return 'w';
+    if (match.black?.key === participantKey) return 'b';
+    return null;
+  }, [match, participantKey]);
+
+  const flipped = flippedOverride ?? myColor === 'b';
+
+  const displayedMoveIndex =
+    inspectPly !== null && match ? Math.min(inspectPly, match.moves.length) : (match?.moves.length ?? 0);
+  const displayedFen = useMemo(() => {
+    if (!match) return '';
+    if (displayedMoveIndex === 0) return match.startingFen;
+    return match.moves[displayedMoveIndex - 1]?.fenAfter ?? match.currentFen;
+  }, [displayedMoveIndex, match]);
+
+  const displayedMoves = useMemo(
+    () => (match ? match.moves.slice(0, displayedMoveIndex) : []),
+    [displayedMoveIndex, match],
+  );
+
+  const boardPosition = useMemo(
+    () => (displayedFen ? getBoardPosition(displayedFen) : null),
+    [displayedFen],
+  );
+  const captures = useMemo(() => getCapturedPiecesFromMoves(displayedMoves), [displayedMoves]);
+
+  const handleCreatePrivateRoom = async () => {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      let guestToken: string | undefined;
+      if (!user) {
+        const guest = await ensureGuestSession(guestName);
+        guestToken = guest.token;
+        tokenRef.current = guest.token;
+      }
+      const created = await createPrivateRoomApi(selectedTc, guestToken);
+      setMatch(created);
+      const sock = await connectSocket(!user);
+      setTimeout(() => {
+        sock.send({ type: 'room:join', roomCode: created.roomCode });
+      }, 150);
+    } catch (err) {
+      setErrorMsg((err as Error)?.message ?? 'Failed to create room');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleJoinPrivateRoom = async () => {
+    const code = joinCodeInput.trim().toUpperCase();
+    if (!code) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      let guestToken: string | undefined;
+      if (!user) {
+        const guest = await ensureGuestSession(guestName);
+        guestToken = guest.token;
+        tokenRef.current = guest.token;
+      }
+      const joined = await joinPrivateRoomApi(code, guestToken);
+      setMatch(joined);
+      const sock = await connectSocket(!user);
+      setTimeout(() => {
+        sock.send({ type: 'room:join', roomCode: joined.roomCode });
+      }, 150);
+    } catch (err) {
+      setErrorMsg((err as Error)?.message ?? 'Failed to join room');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleJoinRankedQueue = async () => {
+    if (!user) {
+      onOpenAccountModal();
+      return;
+    }
+    if (selectedTc === 'unlimited') {
+      return;
+    }
+    setErrorMsg(null);
+    const sock = await connectSocket(false);
+    const sent = sock.send({ type: 'queue:join', timeControlKey: selectedTc });
+    if (!sent) {
+      setTimeout(() => {
+        sock.send({ type: 'queue:join', timeControlKey: selectedTc });
+      }, 250);
+    }
+  };
+
+  const handleLeaveQueue = () => {
+    socketRef.current?.send({ type: 'queue:leave' });
+    setSearchingTc(null);
+  };
+
+  const handleMove = (move: { from: Square; to: Square; promotion?: PieceType }) => {
+    if (!match || match.status !== 'in_progress' || !myColor || match.turn !== myColor) {
+      return false;
+    }
+    if (displayedMoveIndex !== match.moves.length) {
+      setInspectPly(null);
+      return false;
+    }
+    return (
+      socketRef.current?.send({
+        type: 'move',
+        roomCode: match.roomCode,
+        from: move.from,
+        to: move.to,
+        promotion: move.promotion,
+      }) ?? false
+    );
+  };
+
+  const handleCopyInviteLink = async () => {
+    if (!match || typeof window === 'undefined') return;
+    const link = `${window.location.origin}/?room=${encodeURIComponent(match.roomCode)}`;
+    await navigator.clipboard.writeText(link).catch(() => undefined);
+    setInviteCopied(true);
+    setTimeout(() => setInviteCopied(false), 2000);
+  };
+
+  const handleOpenPostMatchReview = async () => {
+    if (!match) return;
+    const lastMove = match.moves[match.moves.length - 1];
+    const reasonMap: Record<string, GameOverReason | null> = {
+      checkmate: 'checkmate',
+      stalemate: 'stalemate',
+      threefold_repetition: 'threefold_repetition',
+      fifty_move_rule: 'fifty_move_rule',
+      insufficient_material: 'insufficient_material',
+      draw_other: 'draw_other',
+      resignation: null,
+      draw_agreement: 'draw_other',
+      timeout: null,
+      abandoned: null,
+    };
+    const stored: StoredGame = {
+      id: match.savedGameId ?? match.id,
+      remoteId: match.savedGameId ?? undefined,
+      createdAt: new Date().toISOString(),
+      mode: 'imported',
+      source: 'local',
+      whiteName: match.white.name,
+      blackName: match.black?.name ?? 'Opponent',
+      humanColor: myColor ?? undefined,
+      startingFen: match.startingFen,
+      finalFen: lastMove?.fenAfter ?? match.currentFen,
+      pgn: match.pgn,
+      moves: match.moves,
+      reviewStatus: 'pending',
+      gameOver: {
+        isOver: match.result !== '*',
+        result: (match.result as '1-0' | '0-1' | '1/2-1/2' | '*') || '*',
+        reason: match.terminationReason ? (reasonMap[match.terminationReason] ?? null) : null,
+        winner: match.result === '1-0' ? 'w' : match.result === '0-1' ? 'b' : null,
+      },
+    };
+    await saveGame(stored);
+    onOpenReview(stored);
+  };
+
+  // Lobby view when not in a match
+  if (!match) {
+    const selectedSpec = TIME_CONTROL_OPTIONS.find((tc) => tc.key === selectedTc)!;
+    const activeElo =
+      user && rankings && selectedSpec.category !== 'casual'
+        ? rankings[selectedSpec.category].elo
+        : null;
+
+    return (
+      <div className="h-full min-h-0 max-w-4xl w-full mx-auto overflow-y-auto py-2 space-y-4">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-bold flex items-center gap-2">
+            <Globe className="w-5 h-5 text-emerald-500" />
+            {t.online.title}
+          </h1>
+          <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-400 mt-0.5">
+            {t.online.subtitle}
+          </p>
+        </div>
+
+        {errorMsg && (
+          <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-xs text-red-600 dark:text-red-400">
+            {errorMsg}
+          </div>
+        )}
+
+        {/* Time control selector */}
+        <div className="rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wider text-stone-500 flex items-center gap-1.5">
+              <Clock className="w-3.5 h-3.5" />
+              {t.online.timeControlLabel}
+            </span>
+            {activeElo !== null && (
+              <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                {t.online.yourEloLabel} ({t.online.categories[selectedSpec.category]}):{' '}
+                <span className="font-mono">{activeElo}</span>
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-3 sm:grid-cols-7 gap-2">
+            {TIME_CONTROL_OPTIONS.map((tc) => {
+              const active = selectedTc === tc.key;
+              return (
+                <button
+                  key={tc.key}
+                  type="button"
+                  data-testid={`tc-${tc.key}`}
+                  onClick={() => setSelectedTc(tc.key)}
+                  className={`flex flex-col items-center justify-center rounded-xl border px-2 py-2.5 transition cursor-pointer ${
+                    active
+                      ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : 'border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800'
+                  }`}
+                >
+                  <span className="text-sm font-bold font-mono">{tc.label}</span>
+                  <span className="text-[10px] text-stone-500">
+                    {t.online.categories[tc.category]}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* Ranked Quick Match */}
+          <div className="rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-4 flex flex-col justify-between gap-4">
+            <div className="space-y-1.5">
+              <h2 className="text-base font-bold flex items-center gap-2">
+                <Trophy className="w-4 h-4 text-amber-500" />
+                {t.online.rankedTitle}
+              </h2>
+              <p className="text-xs text-stone-600 dark:text-stone-400">{t.online.rankedDesc}</p>
+            </div>
+
+            {searchingTc ? (
+              <div className="space-y-2">
+                <div className="flex items-center justify-center gap-2 py-2 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-semibold">
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  {t.online.rankedSearching} ({searchingTc})
+                </div>
+                <button
+                  type="button"
+                  onClick={handleLeaveQueue}
+                  className="w-full py-2 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-xs font-semibold cursor-pointer"
+                >
+                  {t.online.rankedCancelBtn}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                data-testid="ranked-join-btn"
+                disabled={selectedTc === 'unlimited'}
+                onClick={() => void handleJoinRankedQueue()}
+                className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-sm font-semibold cursor-pointer"
+              >
+                <Swords className="w-4 h-4" />
+                {user ? t.online.rankedJoinBtn : t.online.rankedLoginPrompt}
+              </button>
+            )}
+          </div>
+
+          {/* Private Room */}
+          <div className="rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-4 space-y-3">
+            <div className="space-y-1">
+              <h2 className="text-base font-bold flex items-center gap-2">
+                <Users className="w-4 h-4 text-sky-500" />
+                {t.online.privateTitle}
+              </h2>
+              <p className="text-xs text-stone-600 dark:text-stone-400">{t.online.privateDesc}</p>
+            </div>
+
+            {!user && (
+              <div>
+                <label className="block text-xs font-medium mb-1">{t.online.guestNameLabel}</label>
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={guestName}
+                  onChange={(e) => setGuestName(e.target.value)}
+                  placeholder={t.online.guestNamePlaceholder}
+                  className="w-full rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 px-3 py-1.5 text-sm"
+                />
+              </div>
+            )}
+
+            <button
+              type="button"
+              data-testid="create-private-room-btn"
+              disabled={busy}
+              onClick={() => void handleCreatePrivateRoom()}
+              className="w-full inline-flex items-center justify-center gap-2 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
+            >
+              <Link2 className="w-4 h-4" />
+              {t.online.createRoomBtn}
+            </button>
+
+            <div className="flex gap-2 pt-1">
+              <input
+                type="text"
+                value={joinCodeInput}
+                onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                placeholder={t.online.roomCodePlaceholder}
+                className="flex-1 min-w-0 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 px-3 py-1.5 text-sm font-mono uppercase"
+              />
+              <button
+                type="button"
+                data-testid="join-private-room-btn"
+                disabled={busy || !joinCodeInput.trim()}
+                onClick={() => void handleJoinPrivateRoom()}
+                className="px-3 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-40 text-xs font-semibold cursor-pointer"
+              >
+                {t.online.joinRoomBtn}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Active or finished match view (NO eval bar, NO !! / ?? sounds)
+  const topColor: Color = flipped ? 'w' : 'b';
+  const bottomColor: Color = flipped ? 'b' : 'w';
+  const topSeat = topColor === 'w' ? match.white : match.black;
+  const bottomSeat = bottomColor === 'w' ? match.white : match.black;
+  const topClock = topColor === 'w' ? displayClocks.white : displayClocks.black;
+  const bottomClock = bottomColor === 'w' ? displayClocks.white : displayClocks.black;
+
+  const isGameEnded =
+    match.status === 'finished' || match.status === 'abandoned' || match.status === 'aborted';
+  const lastMove = displayedMoves[displayedMoves.length - 1];
+  const canMoveOnBoard =
+    match.status === 'in_progress' && myColor !== null && match.turn === myColor;
+
+  const terminationLabel = match.terminationReason
+    ? (t.online.termination[match.terminationReason as keyof typeof t.online.termination] ??
+      match.terminationReason)
+    : '';
+
+  return (
+    <div className="h-full min-h-0 flex flex-col xl:grid xl:grid-cols-[minmax(0,min(880px,calc(100dvh-100px)))_380px] gap-2 xl:gap-4 items-center xl:items-stretch justify-start xl:justify-center overflow-hidden">
+      {/* Board column */}
+      <div className="w-full max-w-[min(92vw,calc(100dvh-230px))] xl:max-w-none flex flex-col gap-1.5 shrink-0">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex-1 min-w-0">
+            <PlayerBar
+              name={topSeat ? `${topSeat.name}${topSeat.elo ? ` (${topSeat.elo})` : ''}` : '...'}
+              color={topColor}
+              capturedPieces={
+                topColor === 'w' ? captures.capturedByWhite : captures.capturedByBlack
+              }
+              materialAdvantage={
+                topColor === 'w'
+                  ? Math.max(0, boardPosition?.materialDiffWhite ?? 0)
+                  : Math.max(0, -(boardPosition?.materialDiffWhite ?? 0))
+              }
+              isActiveTurn={match.status === 'in_progress' && match.turn === topColor}
+              avatarKind="guest"
+            />
+          </div>
+          <div
+            className={`px-3 py-2 rounded-lg font-mono text-base font-bold border shrink-0 ${
+              match.status === 'in_progress' && match.turn === topColor
+                ? 'bg-emerald-600 text-white border-emerald-500'
+                : 'bg-stone-200 dark:bg-stone-900 border-stone-300 dark:border-stone-800'
+            }`}
+          >
+            {formatClock(topClock)}
+          </div>
+        </div>
+
+        <ChessBoard
+          fen={displayedFen}
+          flipped={flipped}
+          interactive={canMoveOnBoard}
+          allowedColor={myColor ?? 'both'}
+          allowDrawing
+          lastMove={lastMove ? { from: lastMove.from, to: lastMove.to } : null}
+          onMove={handleMove}
+          promotionPromptLabel={t.play.choosePromotion}
+        />
+
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex-1 min-w-0">
+            <PlayerBar
+              name={
+                bottomSeat ? `${bottomSeat.name}${bottomSeat.elo ? ` (${bottomSeat.elo})` : ''}` : '...'
+              }
+              color={bottomColor}
+              capturedPieces={
+                bottomColor === 'w' ? captures.capturedByWhite : captures.capturedByBlack
+              }
+              materialAdvantage={
+                bottomColor === 'w'
+                  ? Math.max(0, boardPosition?.materialDiffWhite ?? 0)
+                  : Math.max(0, -(boardPosition?.materialDiffWhite ?? 0))
+              }
+              isActiveTurn={match.status === 'in_progress' && match.turn === bottomColor}
+              avatarKind="human"
+            />
+          </div>
+          <div
+            className={`px-3 py-2 rounded-lg font-mono text-base font-bold border shrink-0 ${
+              match.status === 'in_progress' && match.turn === bottomColor
+                ? 'bg-emerald-600 text-white border-emerald-500'
+                : 'bg-stone-200 dark:bg-stone-900 border-stone-300 dark:border-stone-800'
+            }`}
+          >
+            {formatClock(bottomClock)}
+          </div>
+        </div>
+      </div>
+
+      {/* Match sidebar */}
+      <div className="w-full flex-1 min-h-0 flex flex-col gap-2 overflow-hidden">
+        <div className="rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-3 space-y-2 shrink-0">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                {t.online.status[match.status]}
+              </span>
+              <span className="text-xs font-mono text-stone-500">
+                {match.timeControlKey} · {match.roomCode}
+              </span>
+            </div>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setFlippedOverride((prev) => !(prev ?? myColor === 'b'))}
+                title={t.play.flipBoard}
+                className="p-1.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setMatch(null)}
+                className="px-2 py-1 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-xs font-medium cursor-pointer"
+              >
+                {t.online.backToLobby}
+              </button>
+            </div>
+          </div>
+
+          {!wsConnected && (
+            <div className="flex items-center gap-1.5 rounded-lg bg-amber-500/15 px-2.5 py-1.5 text-xs text-amber-600 dark:text-amber-400">
+              <WifiOff className="w-3.5 h-3.5 shrink-0" />
+              {t.online.connectionLost}
+            </div>
+          )}
+
+          {opponentDisconnectedMsg && match.status === 'in_progress' && (
+            <div className="rounded-lg bg-amber-500/15 px-2.5 py-1.5 text-xs text-amber-600 dark:text-amber-400">
+              {t.online.opponentDisconnected}
+            </div>
+          )}
+
+          {errorMsg && (
+            <div className="rounded-lg bg-red-500/10 px-2.5 py-1.5 text-xs text-red-600 dark:text-red-400">
+              {errorMsg}
+            </div>
+          )}
+
+          {match.status === 'waiting' && (
+            <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 p-3 space-y-2">
+              <p className="text-xs font-medium">{t.online.waitingOpponent}</p>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs">
+                  {t.online.roomCodeLabel}:{' '}
+                  <strong className="font-mono">{match.roomCode}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyInviteLink()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold cursor-pointer"
+                >
+                  <Copy className="w-3 h-3" />
+                  {inviteCopied ? t.online.inviteCopied : t.online.copyInviteBtn}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {match.status === 'in_progress' && (
+            <p className="text-[11px] text-stone-500 dark:text-stone-400">
+              {t.online.evalDisabledHint}
+            </p>
+          )}
+        </div>
+
+        {/* Move list */}
+        <div className="flex-1 min-h-0 rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-2 overflow-y-auto">
+          <MoveList
+            moves={match.moves}
+            activePly={displayedMoveIndex}
+            onSelectPly={(ply) => setInspectPly(ply)}
+            emptyText={t.play.noMovesYet}
+          />
+        </div>
+
+        {/* Controls / Post-match actions */}
+        <div className="rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-3 space-y-2 shrink-0">
+          {match.status === 'in_progress' && myColor && (
+            <>
+              {match.drawOfferFrom && match.drawOfferFrom !== myColor && (
+                <div className="flex items-center justify-between gap-2 rounded-lg bg-amber-500/15 px-3 py-2 text-xs">
+                  <span>{t.online.drawOfferReceived}</span>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        socketRef.current?.send({ type: 'draw:accept', roomCode: match.roomCode })
+                      }
+                      className="px-2 py-1 rounded bg-emerald-600 text-white font-semibold cursor-pointer"
+                    >
+                      {t.online.acceptDraw}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        socketRef.current?.send({ type: 'draw:decline', roomCode: match.roomCode })
+                      }
+                      className="px-2 py-1 rounded border border-stone-300 dark:border-stone-700 cursor-pointer"
+                    >
+                      {t.online.declineDraw}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={match.drawOfferFrom === myColor}
+                  onClick={() =>
+                    socketRef.current?.send({ type: 'draw:offer', roomCode: match.roomCode })
+                  }
+                  className="inline-flex items-center justify-center gap-1.5 py-2 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-50 text-xs font-semibold cursor-pointer"
+                >
+                  <Handshake className="w-3.5 h-3.5" />
+                  {match.drawOfferFrom === myColor ? t.online.drawOfferedSent : t.online.offerDraw}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    socketRef.current?.send({ type: 'resign', roomCode: match.roomCode })
+                  }
+                  className="inline-flex items-center justify-center gap-1.5 py-2 rounded-lg border border-red-500/40 text-red-600 dark:text-red-400 hover:bg-red-500/10 text-xs font-semibold cursor-pointer"
+                >
+                  <Flag className="w-3.5 h-3.5" />
+                  {t.online.resign}
+                </button>
+              </div>
+            </>
+          )}
+
+          {isGameEnded && (
+            <div className="space-y-2">
+              <div className="rounded-lg bg-stone-100 dark:bg-stone-900 px-3 py-2 text-xs space-y-1">
+                <div className="flex items-center justify-between font-bold">
+                  <span>{match.result}</span>
+                  <span>{terminationLabel}</span>
+                </div>
+                {match.ratingChanges && (
+                  <div className="flex items-center justify-between text-[11px] text-stone-500">
+                    <span>
+                      {match.white.name}: {match.ratingChanges.white?.after}{' '}
+                      ({(match.ratingChanges.white?.delta ?? 0) >= 0 ? '+' : ''}
+                      {match.ratingChanges.white?.delta})
+                    </span>
+                    <span>
+                      {match.black?.name}: {match.ratingChanges.black?.after}{' '}
+                      ({(match.ratingChanges.black?.delta ?? 0) >= 0 ? '+' : ''}
+                      {match.ratingChanges.black?.delta})
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                {match.rematchOfferFrom && myColor && match.rematchOfferFrom !== myColor ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      socketRef.current?.send({ type: 'rematch:accept', roomCode: match.roomCode })
+                    }
+                    className="inline-flex items-center justify-center gap-1.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    {t.online.rematchAccept}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!myColor || match.rematchOfferFrom === myColor}
+                    onClick={() =>
+                      socketRef.current?.send({ type: 'rematch:offer', roomCode: match.roomCode })
+                    }
+                    className="inline-flex items-center justify-center gap-1.5 py-2 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-50 text-xs font-semibold cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    {match.rematchOfferFrom === myColor
+                      ? t.online.rematchSent
+                      : t.online.rematchOffer}
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={match.moves.length === 0}
+                  onClick={() => void handleOpenPostMatchReview()}
+                  className="inline-flex items-center justify-center gap-1.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-semibold cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  {t.online.startReview}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

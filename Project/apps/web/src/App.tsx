@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Crown, FileInput, History, Moon, Scale, Sun, User, WifiOff } from 'lucide-react';
+import { Crown, FileInput, Globe, History, Moon, Scale, Sun, User, WifiOff } from 'lucide-react';
 import { AccountModal } from './components/AccountModal';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { PieceStyleProvider, usePieceStyle } from './contexts/PieceStyleContext';
@@ -16,10 +16,11 @@ import { sharedResponseToStoredGame } from './services/syncService';
 import { HistoryView } from './views/HistoryView';
 import { ImportView } from './views/ImportView';
 import { LicensesView } from './views/LicensesView';
+import { OnlineView } from './views/OnlineView';
 import { PlayView } from './views/PlayView';
 import { ReviewView } from './views/ReviewView';
 
-type Tab = 'play' | 'import' | 'history' | 'review' | 'licenses';
+type Tab = 'play' | 'online' | 'import' | 'history' | 'review' | 'licenses';
 
 function AppShell() {
   const { t, locale, setLocale } = useI18n();
@@ -34,6 +35,7 @@ function AppShell() {
   const [resetPasswordToken, setResetPasswordToken] = useState<string | null>(null);
   const [verifyStatusMessage, setVerifyStatusMessage] = useState<string | null>(null);
   const [pendingPlayFen, setPendingPlayFen] = useState<string | null>(null);
+  const [pendingRoomCode, setPendingRoomCode] = useState<string | null>(null);
   const [isOffline, setIsOffline] = useState<boolean>(
     typeof navigator !== 'undefined' ? !navigator.onLine : false,
   );
@@ -116,6 +118,19 @@ function AppShell() {
           setSharedLoadError(t.review.sharedLoadError);
         });
     }
+
+    const roomCode = params.get('room');
+    if (roomCode) {
+      params.delete('room');
+      const cleanSearch = params.toString();
+      window.history.replaceState(
+        {},
+        '',
+        `${window.location.pathname}${cleanSearch ? `?${cleanSearch}` : ''}${window.location.hash}`,
+      );
+      setPendingRoomCode(roomCode);
+      setTab('online');
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -133,6 +148,7 @@ function AppShell() {
 
   const navItems: { key: Exclude<Tab, 'review'>; label: string; icon: typeof Crown }[] = [
     { key: 'play', label: t.nav.play, icon: Crown },
+    { key: 'online', label: t.nav.online, icon: Globe },
     { key: 'import', label: t.nav.import, icon: FileInput },
     { key: 'history', label: t.nav.history, icon: History },
     { key: 'licenses', label: t.nav.licenses, icon: Scale },
@@ -227,7 +243,7 @@ function AppShell() {
         </div>
 
         {/* Mobile nav bar */}
-        <nav className="md:hidden grid grid-cols-4 border-t border-stone-200 dark:border-stone-800">
+        <nav className="md:hidden grid grid-cols-5 border-t border-stone-200 dark:border-stone-800">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = tab === item.key;
@@ -261,6 +277,14 @@ function AppShell() {
             initialFen={pendingPlayFen}
             onConsumeInitialFen={() => setPendingPlayFen(null)}
             onOpenReview={openReview}
+          />
+        )}
+        {tab === 'online' && (
+          <OnlineView
+            initialRoomCode={pendingRoomCode}
+            onConsumeInitialRoomCode={() => setPendingRoomCode(null)}
+            onOpenReview={openReview}
+            onOpenAccountModal={() => setAccountModalOpen(true)}
           />
         )}
         {tab === 'import' && (
