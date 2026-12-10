@@ -1,8 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Crown, FileInput, History, Moon, Scale, Sun, WifiOff } from 'lucide-react';
 import { PieceStyleProvider, usePieceStyle } from './contexts/PieceStyleContext';
+import { PlayerAvatarProvider } from './contexts/PlayerAvatarContext';
 import { ThemeProvider, useTheme } from './contexts/ThemeContext';
 import { I18nProvider, useI18n } from './i18n/I18nContext';
+import {
+  completeOpenRouterPkceCallback,
+  hasPendingOpenRouterPkce,
+} from './services/aiCoach';
 import type { StoredGame } from './services/storage';
 import { HistoryView } from './views/HistoryView';
 import { ImportView } from './views/ImportView';
@@ -34,6 +39,24 @@ function AppShell() {
     };
   }, []);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    if (code && hasPendingOpenRouterPkce()) {
+      void completeOpenRouterPkceCallback(code)
+        .catch(() => undefined)
+        .finally(() => {
+          params.delete('code');
+          const cleanSearch = params.toString();
+          const nextUrl = `${window.location.pathname}${cleanSearch ? `?${cleanSearch}` : ''}${window.location.hash}`;
+          window.history.replaceState({}, '', nextUrl);
+        });
+    }
+  }, []);
+
   const openReview = (game: StoredGame) => {
     setActiveReviewGame(game);
     setTab('review');
@@ -54,19 +77,19 @@ function AppShell() {
   return (
     <div className="h-dvh w-full overflow-hidden flex flex-col bg-stone-100 text-stone-900 dark:bg-[#161512] dark:text-stone-100">
       <header className="shrink-0 z-40 border-b border-stone-300 dark:border-stone-800 bg-white/90 dark:bg-[#1b1916]/90 backdrop-blur">
-        <div className="max-w-[1440px] mx-auto px-3 sm:px-5 h-12 flex items-center justify-between gap-2">
+        <div className="max-w-[1600px] mx-auto px-3 sm:px-5 h-12 flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => setTab('play')}
-            className="flex items-center gap-2 font-bold text-base sm:text-lg tracking-tight cursor-pointer"
+            className="flex items-center gap-2 font-bold text-sm lg:text-lg tracking-tight whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <span className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center">
+            <span className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
               <Crown className="w-4 h-4" />
             </span>
             <span>{t.appName}</span>
           </button>
 
-          <nav className="hidden md:flex items-center gap-1">
+          <nav className="hidden md:flex items-center gap-0.5 lg:gap-1 shrink-0">
             {navItems.map((item) => {
               const Icon = item.icon;
               const active = tab === item.key;
@@ -76,24 +99,27 @@ function AppShell() {
                   type="button"
                   data-testid={`nav-${item.key}`}
                   onClick={() => setTab(item.key)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition cursor-pointer ${
+                  className={`inline-flex items-center gap-1 lg:gap-1.5 px-2 lg:px-3 py-1.5 rounded-lg text-xs lg:text-sm font-medium whitespace-nowrap transition cursor-pointer ${
                     active
                       ? 'bg-emerald-600 text-white'
                       : 'text-stone-700 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-stone-800'
                   }`}
                 >
-                  <Icon className="w-4 h-4" />
+                  <Icon className="w-3.5 h-3.5 lg:w-4 lg:h-4 shrink-0" />
                   {item.label}
                 </button>
               );
             })}
           </nav>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 lg:gap-2 shrink-0">
             {isOffline && (
-              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 text-xs font-medium">
-                <WifiOff className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">{t.offline.badge}</span>
+              <span
+                title={t.offline.badge}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 text-xs font-medium whitespace-nowrap shrink-0"
+              >
+                <WifiOff className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden lg:inline">{t.offline.badge}</span>
               </span>
             )}
             <button
@@ -101,15 +127,15 @@ function AppShell() {
               data-testid="piece-style-toggle-btn"
               onClick={togglePieceStyle}
               title={t.pieceStyle.label}
-              className="hidden sm:inline-flex items-center px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-200 dark:hover:bg-stone-800 text-xs font-semibold cursor-pointer"
+              className="hidden sm:inline-flex items-center px-2 lg:px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-200 dark:hover:bg-stone-800 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {pieceStyle === 'sculpted' ? t.pieceStyle.sculpted : t.pieceStyle.classic}
+              {t.pieceStyle[pieceStyle]}
             </button>
             <button
               type="button"
               data-testid="lang-toggle-btn"
               onClick={() => setLocale(locale === 'pt-BR' ? 'en' : 'pt-BR')}
-              className="px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-200 dark:hover:bg-stone-800 text-xs font-semibold cursor-pointer"
+              className="px-2 lg:px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-200 dark:hover:bg-stone-800 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
             >
               {locale === 'pt-BR' ? 'PT-BR' : 'EN'}
             </button>
@@ -149,7 +175,7 @@ function AppShell() {
         </nav>
       </header>
 
-      <main className="flex-1 min-h-0 max-w-[1440px] w-full mx-auto px-2 sm:px-4 py-2 overflow-hidden flex flex-col">
+      <main className="flex-1 min-h-0 max-w-[1600px] w-full mx-auto px-2 sm:px-4 py-2 overflow-hidden flex flex-col">
         {tab === 'play' && (
           <PlayView
             initialFen={pendingPlayFen}
@@ -165,7 +191,6 @@ function AppShell() {
           <ReviewView
             game={activeReviewGame}
             onGameUpdated={(updated) => setActiveReviewGame(updated)}
-            onBack={() => setTab('history')}
           />
         )}
         {tab === 'licenses' && <LicensesView />}
@@ -178,9 +203,11 @@ export default function App() {
   return (
     <ThemeProvider>
       <PieceStyleProvider>
-        <I18nProvider>
-          <AppShell />
-        </I18nProvider>
+        <PlayerAvatarProvider>
+          <I18nProvider>
+            <AppShell />
+          </I18nProvider>
+        </PlayerAvatarProvider>
       </PieceStyleProvider>
     </ThemeProvider>
   );
