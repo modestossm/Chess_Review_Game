@@ -1,5 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
+const E2E_PORT = Number(process.env.PLAYWRIGHT_PORT ?? 4179);
+
 export default defineConfig({
   testDir: './e2e',
   timeout: 60_000,
@@ -7,7 +9,7 @@ export default defineConfig({
     timeout: 15_000,
   },
   use: {
-    baseURL: 'http://127.0.0.1:4173',
+    baseURL: `http://127.0.0.1:${E2E_PORT}`,
     trace: 'on-first-retry',
   },
   projects: [
@@ -21,8 +23,8 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: 'pnpm preview --port 4173 --host 127.0.0.1',
-    port: 4173,
+    command: `pnpm preview --port ${E2E_PORT} --host 127.0.0.1 --strictPort`,
+    port: E2E_PORT,
     reuseExistingServer: false,
     timeout: 30_000,
   },

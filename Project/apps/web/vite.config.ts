@@ -9,7 +9,13 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'licenses/GPL-3.0.txt'],
+      includeAssets: [
+        'icons/icon.svg',
+        'icons/icon-192.png',
+        'icons/icon-512.png',
+        'avatars/bot-default.png',
+        'licenses/GPL-3.0.txt',
+      ],
       manifest: {
         name: 'Chess Review Game',
         short_name: 'Chess Review',
