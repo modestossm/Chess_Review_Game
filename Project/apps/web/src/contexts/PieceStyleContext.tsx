@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 
-export type PieceStyle = 'classic' | 'sculpted';
+export type PieceStyle = 'classic' | 'sculpted' | 'modern';
 
 interface PieceStyleContextValue {
   pieceStyle: PieceStyle;
@@ -9,6 +9,7 @@ interface PieceStyleContextValue {
 }
 
 const STORAGE_KEY = 'chess-review-piece-style';
+const PIECE_STYLE_ORDER: readonly PieceStyle[] = ['classic', 'sculpted', 'modern'];
 const PieceStyleContext = createContext<PieceStyleContextValue | null>(null);
 
 function readInitialPieceStyle(): PieceStyle {
@@ -16,7 +17,10 @@ function readInitialPieceStyle(): PieceStyle {
     return 'classic';
   }
   const saved = window.localStorage.getItem(STORAGE_KEY);
-  return saved === 'sculpted' ? 'sculpted' : 'classic';
+  if (saved === 'sculpted' || saved === 'modern') {
+    return saved;
+  }
+  return 'classic';
 }
 
 export function PieceStyleProvider({ children }: { children: ReactNode }) {
@@ -31,7 +35,10 @@ export function PieceStyleProvider({ children }: { children: ReactNode }) {
   };
 
   const togglePieceStyle = () => {
-    setPieceStyleState((prev) => (prev === 'classic' ? 'sculpted' : 'classic'));
+    setPieceStyleState((prev) => {
+      const idx = PIECE_STYLE_ORDER.indexOf(prev);
+      return PIECE_STYLE_ORDER[(idx + 1) % PIECE_STYLE_ORDER.length] ?? 'classic';
+    });
   };
 
   return (
