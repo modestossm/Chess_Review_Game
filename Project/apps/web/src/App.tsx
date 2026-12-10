@@ -1,14 +1,18 @@
 import { useEffect, useState } from 'react';
-import { Crown, FileInput, History, Moon, Scale, Sun, WifiOff } from 'lucide-react';
+import { Crown, FileInput, History, Moon, Scale, Sun, User, WifiOff } from 'lucide-react';
+import { AccountModal } from './components/AccountModal';
+import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { PieceStyleProvider, usePieceStyle } from './contexts/PieceStyleContext';
 import { PlayerAvatarProvider } from './contexts/PlayerAvatarContext';
 import { ThemeProvider, useTheme } from './contexts/ThemeContext';
 import { I18nProvider, useI18n } from './i18n/I18nContext';
+import { apiClient } from './services/apiClient';
 import {
   completeOpenRouterPkceCallback,
   hasPendingOpenRouterPkce,
 } from './services/aiCoach';
 import type { StoredGame } from './services/storage';
+import { sharedResponseToStoredGame } from './services/syncService';
 import { HistoryView } from './views/HistoryView';
 import { ImportView } from './views/ImportView';
 import { LicensesView } from './views/LicensesView';
@@ -21,8 +25,14 @@ function AppShell() {
   const { t, locale, setLocale } = useI18n();
   const { theme, toggleTheme } = useTheme();
   const { pieceStyle, togglePieceStyle } = usePieceStyle();
+  const { user, refreshUser } = useAuth();
   const [tab, setTab] = useState<Tab>('play');
   const [activeReviewGame, setActiveReviewGame] = useState<StoredGame | null>(null);
+  const [sharedReadOnly, setSharedReadOnly] = useState<boolean>(false);
+  const [sharedLoadError, setSharedLoadError] = useState<string | null>(null);
+  const [accountModalOpen, setAccountModalOpen] = useState<boolean>(false);
+  const [resetPasswordToken, setResetPasswordToken] = useState<string | null>(null);
+  const [verifyStatusMessage, setVerifyStatusMessage] = useState<string | null>(null);
   const [pendingPlayFen, setPendingPlayFen] = useState<string | null>(null);
   const [isOffline, setIsOffline] = useState<boolean>(
     typeof navigator !== 'undefined' ? !navigator.onLine : false,
@@ -55,9 +65,63 @@ function AppShell() {
           window.history.replaceState({}, '', nextUrl);
         });
     }
+
+    const verifyToken = params.get('verifyEmail');
+    if (verifyToken) {
+      params.delete('verifyEmail');
+      const cleanSearch = params.toString();
+      window.history.replaceState(
+        {},
+        '',
+        `${window.location.pathname}${cleanSearch ? `?${cleanSearch}` : ''}${window.location.hash}`,
+      );
+      void apiClient
+        .verifyEmail(verifyToken)
+        .then(async () => {
+          setVerifyStatusMessage(t.account.verifySuccess);
+          setAccountModalOpen(true);
+          await refreshUser();
+        })
+        .catch(() => {
+          setVerifyStatusMessage(t.account.verifyError);
+          setAccountModalOpen(true);
+        });
+    }
+
+    const resetToken = params.get('resetPassword');
+    if (resetToken) {
+      params.delete('resetPassword');
+      const cleanSearch = params.toString();
+      window.history.replaceState(
+        {},
+        '',
+        `${window.location.pathname}${cleanSearch ? `?${cleanSearch}` : ''}${window.location.hash}`,
+      );
+      setResetPasswordToken(resetToken);
+      setAccountModalOpen(true);
+    }
+
+    const shareId = params.get('share');
+    if (shareId) {
+      void apiClient
+        .getSharedReview(shareId)
+        .then((shared) => {
+          const game = sharedResponseToStoredGame(shared);
+          setActiveReviewGame(game);
+          setSharedReadOnly(true);
+          setSharedLoadError(null);
+          setTab('review');
+        })
+        .catch(() => {
+          setSharedLoadError(t.review.sharedLoadError);
+        });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const openReview = (game: StoredGame) => {
+    setSharedReadOnly(false);
+    setSharedLoadError(null);
     setActiveReviewGame(game);
     setTab('review');
   };
@@ -124,6 +188,17 @@ function AppShell() {
             )}
             <button
               type="button"
+              data-testid="account-btn"
+              onClick={() => setAccountModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-2 lg:px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-200 dark:hover:bg-stone-800 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <User className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+              <span className="max-w-[96px] truncate">
+                {user ? user.displayName : t.account.headerGuest}
+              </span>
+            </button>
+            <button
+              type="button"
               data-testid="piece-style-toggle-btn"
               onClick={togglePieceStyle}
               title={t.pieceStyle.label}
@@ -176,6 +251,11 @@ function AppShell() {
       </header>
 
       <main className="flex-1 min-h-0 max-w-[1600px] w-full mx-auto px-2 sm:px-4 py-2 overflow-hidden flex flex-col">
+        {sharedLoadError && (
+          <div className="mb-2 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-400">
+            {sharedLoadError}
+          </div>
+        )}
         {tab === 'play' && (
           <PlayView
             initialFen={pendingPlayFen}
@@ -190,11 +270,22 @@ function AppShell() {
         {tab === 'review' && activeReviewGame && (
           <ReviewView
             game={activeReviewGame}
+            readOnlyShared={sharedReadOnly}
             onGameUpdated={(updated) => setActiveReviewGame(updated)}
           />
         )}
         {tab === 'licenses' && <LicensesView />}
       </main>
+      <AccountModal
+        open={accountModalOpen}
+        onClose={() => {
+          setAccountModalOpen(false);
+          setVerifyStatusMessage(null);
+        }}
+        resetPasswordToken={resetPasswordToken}
+        verifyStatusMessage={verifyStatusMessage}
+        onClearResetToken={() => setResetPasswordToken(null)}
+      />
     </div>
   );
 }
@@ -205,7 +296,9 @@ export default function App() {
       <PieceStyleProvider>
         <PlayerAvatarProvider>
           <I18nProvider>
-            <AppShell />
+            <AuthProvider>
+              <AppShell />
+            </AuthProvider>
           </I18nProvider>
         </PlayerAvatarProvider>
       </PieceStyleProvider>
