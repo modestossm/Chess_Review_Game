@@ -16,6 +16,9 @@ import {
   type Square,
 } from '@chess/chess-core';
 import { Crown } from 'lucide-react';
+import type { MoveCategory } from '@chess/review-core';
+import { CategorySymbol } from './CategorySymbol';
+import { CATEGORY_VISUALS } from './categoryVisuals';
 import { ChessPieceSvg } from './ChessPieces';
 import { computePieceSlides, type PieceSlideOffset } from './pieceSlide';
 
@@ -33,6 +36,7 @@ interface ChessBoardProps {
   allowDrawing?: boolean;
   lastMove?: { from: Square; to: Square } | null;
   bestMoveArrow?: BoardArrow | null;
+  moveBadge?: { square: Square; category: MoveCategory } | null;
   premove?: BoardArrow | null;
   onPremoveChange?: (premove: BoardArrow | null) => void;
   onMove: (move: { from: Square; to: Square; promotion?: PieceType }) => boolean | void;
@@ -88,6 +92,7 @@ export function ChessBoard({
   allowDrawing = false,
   lastMove = null,
   bestMoveArrow = null,
+  moveBadge = null,
   premove = null,
   onPremoveChange,
   onMove,
@@ -106,6 +111,8 @@ export function ChessBoard({
     from: Square;
     piece: PieceType;
     color: Color;
+    startX: number;
+    startY: number;
     x: number;
     y: number;
     moved: boolean;
@@ -137,10 +144,43 @@ export function ChessBoard({
   }
 
   useEffect(() => {
-    setSelectedSquare(null);
     setPendingPromotion(null);
-    setDragState(null);
-  }, [fen]);
+
+    if (!interactive || position.gameOver.isOver) {
+      setSelectedSquare(null);
+      setDragState(null);
+      return;
+    }
+
+    const cells = position.board.flat();
+    setSelectedSquare((prev) => {
+      if (!prev) {
+        return null;
+      }
+      const current = cells.find((cell) => cell?.square === prev);
+      if (!current) {
+        return null;
+      }
+      if (allowedColor === 'both') {
+        return current.color === position.turn ? prev : null;
+      }
+      return current.color === allowedColor ? prev : null;
+    });
+
+    setDragState((prev) => {
+      if (!prev) {
+        return null;
+      }
+      const current = cells.find((cell) => cell?.square === prev.from);
+      if (!current || current.type !== prev.piece || current.color !== prev.color) {
+        return null;
+      }
+      if (allowedColor === 'both') {
+        return current.color === position.turn ? prev : null;
+      }
+      return current.color === allowedColor ? prev : null;
+    });
+  }, [allowedColor, fen, interactive, position.board, position.gameOver.isOver, position.turn]);
 
   const legalTargets = useMemo(() => {
     if (!selectedSquare) {
@@ -159,18 +199,15 @@ export function ChessBoard({
 
   const isPlayableColor = useCallback(
     (pieceColor: Color) => {
-      if (!interactive) {
+      if (!interactive || position.gameOver.isOver) {
         return false;
       }
       if (allowedColor === 'both') {
         return pieceColor === position.turn;
       }
-      if (pieceColor !== allowedColor) {
-        return false;
-      }
-      return pieceColor === position.turn || canPremove;
+      return pieceColor === allowedColor;
     },
-    [allowedColor, canPremove, interactive, position.turn],
+    [allowedColor, interactive, position.gameOver.isOver, position.turn],
   );
 
   const getSquareFromClientPoint = useCallback(
@@ -218,8 +255,8 @@ export function ChessBoard({
       if (!isPlayersTurn) {
         if (canPremove && allowedColor !== 'both' && movingPiece.color === allowedColor) {
           onPremoveChange?.({ from, to });
-          setSelectedSquare(null);
         }
+        setSelectedSquare(null);
         return false;
       }
 
@@ -300,6 +337,8 @@ export function ChessBoard({
         from: square,
         piece: piece.type,
         color: piece.color,
+        startX: e.clientX,
+        startY: e.clientY,
         x: e.clientX,
         y: e.clientY,
         moved: false,
@@ -313,18 +352,18 @@ export function ChessBoard({
     if (!dragState) {
       return;
     }
-    const dx = Math.abs(e.clientX - dragState.x);
-    const dy = Math.abs(e.clientY - dragState.y);
-    setDragState((prev) =>
-      prev
-        ? {
-            ...prev,
-            x: e.clientX,
-            y: e.clientY,
-            moved: prev.moved || dx > 4 || dy > 4,
-          }
-        : null,
-    );
+    setDragState((prev) => {
+      if (!prev) {
+        return null;
+      }
+      const dist = Math.hypot(e.clientX - prev.startX, e.clientY - prev.startY);
+      return {
+        ...prev,
+        x: e.clientX,
+        y: e.clientY,
+        moved: prev.moved || dist > 4,
+      };
+    });
   };
 
   const handlePointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -440,9 +479,12 @@ export function ChessBoard({
               <div
                 key={square}
                 data-square={square}
+                data-selected={isSelected ? 'true' : undefined}
+                data-legal-target={isLegalTarget ? 'true' : undefined}
                 onPointerDown={(e) => handlePointerDown(square, e)}
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
+                onPointerCancel={() => setDragState(null)}
                 className={`relative flex items-center justify-center ${bgClass} ${cursorClass} ${
                   slide ? 'z-20' : ''
                 }`}
@@ -567,6 +609,20 @@ export function ChessBoard({
                   </div>
                 )}
 
+                {moveBadge &&
+                  moveBadge.square === square &&
+                  !isCheckmatedKing &&
+                  !isWinnerKing &&
+                  !isDrawKing && (
+                    <div
+                      data-testid="board-move-badge"
+                      data-category={moveBadge.category}
+                      className={`absolute top-[3%] right-[3%] w-[34%] h-[34%] rounded-full text-white font-extrabold text-[10px] sm:text-xs leading-none tracking-tighter flex items-center justify-center ring-2 ring-white dark:ring-stone-900 shadow-md z-30 pointer-events-none ${CATEGORY_VISUALS[moveBadge.category].bgClass}`}
+                    >
+                      <CategorySymbol category={moveBadge.category} />
+                    </div>
+                  )}
+
                 {isLegalTarget && !piece && (
                   <div className="w-[32%] h-[32%] rounded-full bg-black/18 pointer-events-none z-20" />
                 )}
@@ -603,7 +659,7 @@ export function ChessBoard({
             const baseArrowX = g.tipX - g.ux * 26;
             const baseArrowY = g.tipY - g.uy * 26;
             return (
-              <g opacity="0.88">
+              <g key="best-move-arrow" data-testid="best-move-arrow" opacity="0.88">
                 <line
                   x1={g.x1}
                   y1={g.y1}
@@ -680,6 +736,7 @@ export function ChessBoard({
       {/* Floating dragged piece */}
       {dragState?.moved && (
         <div
+          data-testid="dragged-piece-ghost"
           className="fixed z-50 pointer-events-none w-16 h-16 -translate-x-1/2 -translate-y-1/2"
           style={{ left: dragState.x, top: dragState.y }}
         >

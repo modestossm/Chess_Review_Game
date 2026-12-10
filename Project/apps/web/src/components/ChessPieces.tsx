@@ -488,21 +488,21 @@ interface ClassicPalette {
 function getClassicPalette(color: Color): ClassicPalette {
   if (color === 'w') {
     return {
-      fill: '#fcfcfa',
-      shade: '#dedcd6',
-      baseFill: '#f1f0ec',
-      stroke: '#44413d',
-      detail: '#44413d',
-      filter: 'drop-shadow(0 1px 1.2px rgba(0,0,0,0.22))',
+      fill: '#ffffff',
+      shade: '#dedcd7',
+      baseFill: '#f2f1ed',
+      stroke: '#3f3d39',
+      detail: '#3f3d39',
+      filter: 'drop-shadow(0 0.8px 0.8px rgba(0,0,0,0.18))',
     };
   }
   return {
     fill: '#565451',
-    shade: '#413f3d',
-    baseFill: '#4b4946',
-    stroke: '#292725',
-    detail: '#292725',
-    filter: 'drop-shadow(0 1px 1.2px rgba(0,0,0,0.25))',
+    shade: '#403f3c',
+    baseFill: '#4c4a47',
+    stroke: '#262523',
+    detail: '#262523',
+    filter: 'drop-shadow(0 0.8px 0.8px rgba(0,0,0,0.22))',
   };
 }
 
@@ -510,33 +510,26 @@ function ClassicBase({ palette }: { palette: ClassicPalette }) {
   return (
     <g>
       <path
-        d="M11.2 35.2 H33.8 C35.5 35.2 36.4 37 36.2 39.2 C36.1 40.1 35.4 40.6 34.4 40.6 H10.6 C9.6 40.6 8.9 40.1 8.8 39.2 C8.6 37 9.5 35.2 11.2 35.2 Z"
+        d="M9.6 35.4 H35.4 C37.2 35.4 38.4 37.3 38.2 40 C38.1 41.3 37.2 42.2 35.8 42.2 H9.2 C7.8 42.2 6.9 41.3 6.8 40 C6.6 37.3 7.8 35.4 9.6 35.4 Z"
         fill={palette.baseFill}
         stroke={palette.stroke}
-        strokeWidth="1.65"
+        strokeWidth="1.55"
         strokeLinejoin="round"
       />
       <path
-        d="M27.5 35.9 H33.4 C34.8 35.9 35.4 37.3 35.2 39.1 C35.1 39.6 34.7 39.9 34 39.9 H29 C28.6 38.4 28.2 37.1 27.5 35.9 Z"
+        d="M28.8 36.2 H34.8 C36.2 36.2 37.2 37.8 37.1 39.8 C37 40.8 36.4 41.4 35.4 41.4 H30.2 C29.8 39.4 29.4 37.7 28.8 36.2 Z"
         fill={palette.shade}
-      />
-      <path
-        d="M11.4 34.2 C16.5 33.4 28.5 33.4 33.6 34.2"
-        fill="none"
-        stroke={palette.stroke}
-        strokeWidth="1.35"
-        strokeLinecap="round"
       />
     </g>
   );
 }
 
 const CLASSIC_QUEEN_TIPS: readonly [number, number][] = [
-  [8.2, 14.2],
-  [14.5, 10.6],
-  [22.5, 9.2],
-  [30.5, 10.6],
-  [36.8, 14.2],
+  [6.4, 13.6],
+  [13.4, 9.6],
+  [22.5, 8],
+  [31.6, 9.6],
+  [38.6, 13.6],
 ];
 
 function ClassicChessPieceSvg({
@@ -560,15 +553,15 @@ function ClassicChessPieceSvg({
       {type === 'p' && (
         <g>
           <path
-            d="M22.5 8.5 C25.6 8.5 28 10.9 28 13.9 C28 15.6 27.2 17.1 25.9 18.1 C27.2 18.6 28 19.4 28 20.4 C28 21.3 27.3 22.1 26.2 22.6 C27.4 27 30.8 31.6 33.9 34.8 C34.8 35.7 35.1 37.2 34.8 39 C34.6 39.9 33.9 40.5 32.8 40.5 H12.2 C11.1 40.5 10.4 39.9 10.2 39 C9.9 37.2 10.2 35.7 11.1 34.8 C14.2 31.6 17.6 27 18.8 22.6 C17.7 22.1 17 21.3 17 20.4 C17 19.4 17.8 18.6 19.1 18.1 C17.8 17.1 17 15.6 17 13.9 C17 10.9 19.4 8.5 22.5 8.5 Z"
+            d="M22.5 7.2 C25.9 7.2 28.6 9.9 28.6 13.2 C28.6 15.1 27.6 16.8 26.2 17.9 C27.8 18.4 28.8 19.3 28.8 20.5 C28.8 21.6 27.9 22.5 26.7 23 C28.2 28.1 32 32.8 35.6 36.2 C36.7 37.2 37.2 38.8 36.9 40.6 C36.7 41.6 35.8 42.2 34.6 42.2 H10.4 C9.2 42.2 8.3 41.6 8.1 40.6 C7.8 38.8 8.3 37.2 9.4 36.2 C13 32.8 16.8 28.1 18.3 23 C17.1 22.5 16.2 21.6 16.2 20.5 C16.2 19.3 17.2 18.4 18.8 17.9 C17.4 16.8 16.4 15.1 16.4 13.2 C16.4 9.9 19.1 7.2 22.5 7.2 Z"
             fill={p.fill}
             stroke={p.stroke}
-            strokeWidth="1.65"
+            strokeWidth="1.55"
             strokeLinejoin="round"
             strokeLinecap="round"
           />
           <path
-            d="M23.5 9.4 C25.9 9.8 27.2 11.7 27.2 13.9 C27.2 15.5 26.2 16.9 24.8 17.7 C26.1 18.3 27.1 19.1 27.1 20.3 C27.1 21.2 26.2 21.8 25.2 22.2 C26.4 26.8 29.7 31.4 33.1 35 C33.9 35.8 34.2 37.1 34 38.7 C33.9 39.4 33.4 39.7 32.5 39.7 H27.2 C27.4 35.6 25.5 28.4 23.2 22.4 C24.6 21.7 25 20.5 24.2 19.1 C25.2 17.5 25.6 14.4 23.5 9.4 Z"
+            d="M23.6 8.1 C26.3 8.6 27.8 10.7 27.8 13.2 C27.8 15 26.7 16.5 25.1 17.4 C26.6 18 27.9 19 27.9 20.4 C27.9 21.4 26.9 22.1 25.7 22.5 C27.1 27.6 30.8 32.5 34.7 36.3 C35.7 37.2 36.2 38.6 35.9 40.3 C35.8 41.1 35.2 41.4 34.2 41.4 H28.2 C28.4 36.9 26.1 29.1 23.4 22.7 C24.9 22 25.5 20.7 24.6 19.1 C25.7 17.2 26.1 13.7 23.6 8.1 Z"
             fill={p.shade}
           />
         </g>
@@ -577,19 +570,19 @@ function ClassicChessPieceSvg({
       {type === 'r' && (
         <g>
           <path
-            d="M11.6 8.2 H16 V11.4 H20.1 V8.2 H24.9 V11.4 H29 V8.2 H33.4 V15.2 L30.6 17.4 L31.6 35.2 H13.4 L14.4 17.4 L11.6 15.2 Z"
+            d="M9.6 5.6 H14.8 V9.3 H19.6 V5.6 H25.4 V9.3 H30.2 V5.6 H35.4 V13.6 L32 16.3 L33.4 35.6 H11.6 L13 16.3 L9.6 13.6 Z"
             fill={p.fill}
             stroke={p.stroke}
-            strokeWidth="1.65"
+            strokeWidth="1.55"
             strokeLinejoin="round"
             strokeLinecap="round"
           />
           <path
-            d="M29.4 9 H32.6 V14.8 L29.8 17 L30.7 34.4 H26.6 L26 17 L28.2 14.8 V11.8 H29.4 Z"
+            d="M30.8 6.4 H34.6 V13.2 L31.2 15.9 L32.5 34.8 H27.6 L26.9 16.1 L29.4 13.4 V9.9 H30.8 Z"
             fill={p.shade}
           />
           <path
-            d="M14.4 17.4 H30.6"
+            d="M13 16.3 H32"
             fill="none"
             stroke={p.stroke}
             strokeWidth="1.35"
@@ -602,26 +595,26 @@ function ClassicChessPieceSvg({
       {type === 'n' && (
         <g>
           <path
-            d="M18.6 9.8 L17.3 5.8 C19.5 6.3 21.2 7.6 22.3 9.3 C29.8 10.6 35.1 17.2 35.2 26.8 C35.2 30.1 34.4 32.8 33.1 35.2 H13.6 C14.6 30.2 18 25.6 22.6 22.4 C20 22.1 17.2 23 14.8 24.4 C12.4 25.8 9.8 25 8.6 23 C7.6 21.4 8.2 19.3 9.6 17.5 C11.5 15 14.3 11.8 16.4 9.5 C17.1 9.5 17.9 9.6 18.6 9.8 Z"
+            d="M17.8 7.8 L16.2 3.8 C18.7 4.4 20.7 5.8 22 7.7 C30.8 9.2 37.1 16.8 37.2 27.4 C37.2 30.8 36.3 33.4 34.8 35.6 H11.6 C12.8 30 16.6 25.1 22 21.6 C19 21.2 15.8 22.2 13 23.8 C10.3 25.3 7.3 24.4 6.1 22.1 C5 20.3 5.7 17.9 7.4 15.8 C9.6 13 12.8 9.7 15.3 7.3 C16.1 7.3 17 7.5 17.8 7.8 Z"
             fill={p.fill}
             stroke={p.stroke}
-            strokeWidth="1.65"
+            strokeWidth="1.55"
             strokeLinejoin="round"
             strokeLinecap="round"
           />
           <path
-            d="M22.2 10.1 C29.2 11.4 34.3 17.6 34.3 26.7 C34.3 29.8 33.6 32.2 32.4 34.4 H27.2 C29.2 30.4 30.2 24.4 28.6 18.6 C27.4 14.4 25 11.8 22.2 10.1 Z"
+            d="M21.9 8.5 C30 10.1 36.2 17.1 36.2 27.3 C36.2 30.4 35.4 32.8 34 34.8 H28 C30.3 30.4 31.4 23.9 29.6 17.6 C28.2 13.1 25.3 10.3 21.9 8.5 Z"
             fill={p.shade}
           />
           <ellipse
-            cx="15.8"
-            cy="14.5"
-            rx="1.25"
-            ry="0.95"
-            transform="rotate(-22 15.8 14.5)"
+            cx="14.5"
+            cy="12.7"
+            rx="1.35"
+            ry="1"
+            transform="rotate(-22 14.5 12.7)"
             fill={p.detail}
           />
-          <circle cx="11.1" cy="21.4" r="0.85" fill={p.detail} />
+          <circle cx="9.2" cy="20.4" r="0.9" fill={p.detail} />
           <ClassicBase palette={p} />
         </g>
       )}
@@ -629,23 +622,16 @@ function ClassicChessPieceSvg({
       {type === 'b' && (
         <g>
           <path
-            d="M22.5 5.4 C24.6 5.4 26.1 6.9 25.9 8.8 C25.7 9.8 25 10.6 24.1 11.1 L19.6 20.6 L21.4 21.6 L27.6 12.6 C31.7 16.2 33.4 21.4 32.1 26.6 C31.3 29.7 29.6 32.4 28.4 35.2 H16.6 C15.4 32.4 13.7 29.7 12.9 26.6 C11.2 19.9 14.6 13.1 20.5 9.8 C19.8 9.2 19.5 8.2 19.7 7.2 C20 6 21.1 5.4 22.5 5.4 Z"
+            d="M22.5 3.8 C24.9 3.8 26.6 5.4 26.4 7.5 C26.2 8.7 25.4 9.5 24.4 10.1 L19.2 20.6 C18.7 21.6 20.3 22.7 21.2 21.6 L28.4 12 C32.8 15.9 34.8 21.5 33.4 27.1 C32.6 30.4 30.7 33.1 29.4 35.6 H15.6 C14.3 33.1 12.4 30.4 11.6 27.1 C9.8 19.7 13.6 12.2 20.2 8.6 C19.4 7.9 19 6.9 19.3 5.8 C19.6 4.5 20.9 3.8 22.5 3.8 Z"
             fill={p.fill}
             stroke={p.stroke}
-            strokeWidth="1.65"
+            strokeWidth="1.55"
             strokeLinejoin="round"
             strokeLinecap="round"
           />
           <path
-            d="M27.6 13.8 C31.1 17.1 32.5 21.8 31.3 26.5 C30.6 29.4 29 31.9 27.8 34.4 H24.2 C25.6 31.4 27 28.2 27.4 24.4 C27.8 20.6 27.6 16.8 26.4 14.8 Z"
+            d="M28.4 13.2 C32.1 16.8 33.8 21.9 32.5 27 C31.8 30 30 32.5 28.7 34.8 H24.5 C26.1 31.6 27.7 28.2 28.2 24 C28.6 20 28.3 16.2 27 14.2 Z"
             fill={p.shade}
-          />
-          <path
-            d="M15.8 32.2 H29.2"
-            fill="none"
-            stroke={p.stroke}
-            strokeWidth="1.4"
-            strokeLinecap="round"
           />
           <ClassicBase palette={p} />
         </g>
@@ -653,29 +639,31 @@ function ClassicChessPieceSvg({
 
       {type === 'q' && (
         <g>
-          <path
-            d="M9 16.2 L15 24.6 L15.2 12.8 L20.1 23.4 L22.5 11.4 L24.9 23.4 L29.8 12.8 L30 24.6 L36 16.2 L31.2 35.2 H13.8 Z"
-            fill={p.fill}
+          {/* Unified crown + tip orbs silhouette so tips blend cleanly into crown arms */}
+          <g
+            fill={p.stroke}
             stroke={p.stroke}
-            strokeWidth="1.65"
+            strokeWidth="3.1"
             strokeLinejoin="round"
             strokeLinecap="round"
-          />
+          >
+            <path d="M6.4 13.6 C9.2 18.8 11.8 22.6 13.8 23.6 C14.5 19.4 14.2 14.6 13.4 9.6 C16 15.4 18.4 20.2 20.1 21.8 C21.2 17.8 22 13.2 22.5 8 C23 13.2 23.8 17.8 24.9 21.8 C26.6 20.2 29 15.4 31.6 9.6 C30.8 14.6 30.5 19.4 31.2 23.6 C33.2 22.6 35.8 18.8 38.6 13.6 L33.2 35.6 H11.8 Z" />
+            {CLASSIC_QUEEN_TIPS.map(([cx, cy]) => (
+              <circle key={`outline-${cx}-${cy}`} cx={cx} cy={cy} r="2.25" />
+            ))}
+          </g>
           <path
-            d="M29.6 15.2 L29.4 25.4 L34.8 17.8 L30.5 34.4 H25.6 L26.5 22.8 Z"
-            fill={p.shade}
+            d="M6.4 13.6 C9.2 18.8 11.8 22.6 13.8 23.6 C14.5 19.4 14.2 14.6 13.4 9.6 C16 15.4 18.4 20.2 20.1 21.8 C21.2 17.8 22 13.2 22.5 8 C23 13.2 23.8 17.8 24.9 21.8 C26.6 20.2 29 15.4 31.6 9.6 C30.8 14.6 30.5 19.4 31.2 23.6 C33.2 22.6 35.8 18.8 38.6 13.6 L33.2 35.6 H11.8 Z"
+            fill={p.fill}
           />
           {CLASSIC_QUEEN_TIPS.map(([cx, cy]) => (
-            <circle
-              key={`${cx}-${cy}`}
-              cx={cx}
-              cy={cy}
-              r="2.05"
-              fill={p.fill}
-              stroke={p.stroke}
-              strokeWidth="1.55"
-            />
+            <circle key={`fill-${cx}-${cy}`} cx={cx} cy={cy} r="2.25" fill={p.fill} />
           ))}
+          <path
+            d="M31.6 9.6 C30.8 14.6 30.5 19.4 31.2 23.6 C33.2 22.6 35.8 18.8 38.6 13.6 L33.2 35.6 H26.8 L28 21.2 Z"
+            fill={p.shade}
+          />
+          <circle cx={38.6} cy={13.6} r="2.25" fill={p.shade} />
           <ClassicBase palette={p} />
         </g>
       )}
@@ -683,29 +671,29 @@ function ClassicChessPieceSvg({
       {type === 'k' && (
         <g>
           <path
-            d="M20.6 5.2 H24.4 V7.9 H27.2 V11.3 H24.4 V15.4 H20.6 V11.3 H17.8 V7.9 H20.6 Z"
+            d="M20.4 3.4 H24.6 V6.6 H27.8 V10.4 H24.6 V14.6 H20.4 V10.4 H17.2 V6.6 H20.4 Z"
             fill={p.fill}
             stroke={p.stroke}
-            strokeWidth="1.6"
+            strokeWidth="1.55"
             strokeLinejoin="round"
           />
           <path
-            d="M22.5 19.6 C25.1 14.5 32.1 12.9 35.4 17.3 C38.3 21.1 36.2 28.1 31.8 31.8 L31.2 35.2 H13.8 L13.2 31.8 C8.8 28.1 6.7 21.1 9.6 17.3 C12.9 12.9 19.9 14.5 22.5 19.6 Z"
+            d="M22.5 18.8 C25.3 13.6 33.1 12.2 36.8 16.9 C39.9 20.9 37.8 28.4 32.8 32.3 L32.2 35.6 H12.8 L12.2 32.3 C7.2 28.4 5.1 20.9 8.2 16.9 C11.9 12.2 19.7 13.6 22.5 18.8 Z"
             fill={p.fill}
             stroke={p.stroke}
-            strokeWidth="1.65"
+            strokeWidth="1.55"
             strokeLinejoin="round"
             strokeLinecap="round"
           />
           <path
-            d="M27.8 15.5 C31.2 15.2 33.8 16.5 34.8 18.1 C37.2 21.5 35.3 27.6 31.1 31.2 L30.5 34.4 H25.8 L26.5 29.2 C29.4 25.8 30.2 19.2 27.8 15.5 Z"
+            d="M28.4 14.7 C32.2 14.4 35.1 15.8 36.2 17.5 C38.8 21.1 36.9 27.8 32.1 31.6 L31.4 34.8 H26.4 L27.2 29.2 C30.4 25.5 31.1 18.5 28.4 14.7 Z"
             fill={p.shade}
           />
           <path
-            d="M22.5 19.6 V31.2"
+            d="M18.6 20.6 C16.2 18.2 11.4 18.6 10.6 22 C9.9 24.8 12.2 28.1 15.6 29.8 M26.4 20.6 C28.8 18.2 33.6 18.6 34.4 22 C35.1 24.8 32.8 28.1 29.4 29.8 M22.5 18.8 V31.6"
             fill="none"
             stroke={p.stroke}
-            strokeWidth="1.45"
+            strokeWidth="1.35"
             strokeLinecap="round"
           />
           <ClassicBase palette={p} />
@@ -715,8 +703,276 @@ function ClassicChessPieceSvg({
   );
 }
 
+interface ModernPalette {
+  fill: string;
+  shade: string;
+  rim: string;
+  rimOpacity: number;
+  stroke: string;
+  eye: string;
+}
+
+function getModernPalette(color: Color): ModernPalette {
+  if (color === 'w') {
+    return {
+      fill: '#f8f8f8',
+      shade: '#dadce0',
+      rim: '#ffffff',
+      rimOpacity: 0.9,
+      stroke: '#1c1b1a',
+      eye: '#1c1b1a',
+    };
+  }
+  return {
+    fill: '#575352',
+    shade: '#43403f',
+    rim: '#878584',
+    rimOpacity: 0.88,
+    stroke: '#1a1918',
+    eye: '#121111',
+  };
+}
+
+function ModernBase({ palette, shiftX = 0 }: { palette: ModernPalette; shiftX?: number }) {
+  return (
+    <g transform={shiftX !== 0 ? `translate(${shiftX}, 0)` : undefined}>
+      <path
+        d="M 19.5 89.5 C 19.5 80 23.5 74.5 31 74.5 L 69 74.5 C 76.5 74.5 80.5 80 80.5 89.5 C 80.5 91.2 79.4 92 77.8 92 L 22.2 92 C 20.6 92 19.5 91.2 19.5 89.5 Z"
+        fill={palette.fill}
+      />
+      <path
+        d="M 21.5 82.8 C 23.8 77.5 28 76 34 76 L 66 76 C 72 76 76.2 77.5 78.5 82.8 C 75.5 79.5 71 78.7 65.5 78.7 L 34.5 78.7 C 29 78.7 24.5 79.5 21.5 82.8 Z"
+        fill={palette.rim}
+        opacity={palette.rimOpacity}
+      />
+      <path
+        d="M 68.5 74.5 C 76.2 74.5 80.5 80 80.5 89.5 C 80.5 91.2 79.4 92 77.8 92 L 69 92 C 72.5 88 73.5 81 68.5 74.5 Z"
+        fill={palette.shade}
+        opacity={0.55}
+      />
+      <path
+        d="M 19.5 89.5 C 19.5 80 23.5 74.5 31 74.5 L 69 74.5 C 76.5 74.5 80.5 80 80.5 89.5 C 80.5 91.2 79.4 92 77.8 92 L 22.2 92 C 20.6 92 19.5 91.2 19.5 89.5 Z"
+        fill="none"
+        stroke={palette.stroke}
+        strokeWidth={2.9}
+        strokeLinejoin="round"
+        strokeLinecap="round"
+      />
+    </g>
+  );
+}
+
+const MODERN_KNIGHT_BODY =
+  'M 31 75.5 C 32 67 39 59.5 47 52.5 C 49.5 50.2 51 47.5 50.2 44.5 C 47 47.5 41.5 52 35.5 55.2 C 29.5 58.3 22 58 18.2 54.8 C 15.2 52.2 15.2 47.2 18.2 43 C 22 37.8 26.2 32.5 29.5 25.8 C 31.4 22 34.2 19.5 36.4 18.2 C 36.6 14 38.4 10.5 40.8 10.2 C 42.6 10 44.5 12.6 46.8 15.8 C 56.5 18 66.5 24 73.2 33.5 C 79.8 42.8 81.2 55 77.8 75.5 Z';
+
+const MODERN_BISHOP_MITRE =
+  'M 31 75 C 26.5 64 25.5 53 27.5 42.5 C 29.8 31.5 36.2 25.2 43.2 22 C 41.6 20.4 41 18.4 41.2 16 C 41.6 11.8 45.2 9 49.5 9 C 53.8 9 57.2 12 57.4 16 C 57.5 18.4 56.6 20.6 54.8 22.2 C 51.4 26.5 48.2 35.8 47.4 48.6 C 47.3 51.2 54.5 51.2 54.6 48.6 C 54.8 38.5 57.2 30.2 61 25.2 C 68.5 30.8 74 41 74 52.5 C 74 61.5 71.8 69.5 69 75 Z';
+
+const MODERN_QUEEN_CROWN =
+  'M 27.5 75 L 18.2 43.8 C 13.4 43.2 9.8 39.2 10 34.4 C 10.2 29.6 14.2 26 19 26.2 C 23.6 26.4 27 30.2 27 34.8 C 27 36.2 26.6 37.5 26 38.6 L 31.8 45.8 Q 33.2 47.4 33.8 45.2 L 35.8 26.5 C 31.6 25.4 28.8 21.6 29.2 17.2 C 29.6 12.6 33.6 9.4 38.2 9.8 C 42.8 10.2 46 14.2 45.6 18.8 C 45.4 21.6 43.8 24 41.6 25.4 L 48.8 39.6 Q 50 41.6 51.2 39.6 L 58.4 25.4 C 56.2 24 54.6 21.6 54.4 18.8 C 54 14.2 57.2 10.2 61.8 9.8 C 66.4 9.4 70.4 12.6 70.8 17.2 C 71.2 21.6 68.4 25.4 64.2 26.5 L 66.2 45.2 Q 66.8 47.4 68.2 45.8 L 74 38.6 C 73.4 37.5 73 36.2 73 34.8 C 73 30.2 76.4 26.4 81 26.2 C 85.8 26 89.8 29.6 90 34.4 C 90.2 39.2 86.6 43.2 81.8 43.8 L 72.5 75 Z';
+
+const MODERN_KING_OUTER =
+  'M 26.5 75 C 18 65 11.2 55 11.2 44.5 C 11.2 34.2 18.8 28.5 28.5 28.5 C 35.2 28.5 40.6 31.2 44.5 34.8 L 44.5 24.5 L 37.8 24.5 L 37.8 16.2 L 44.5 16.2 L 44.5 8.5 L 55.5 8.5 L 55.5 16.2 L 62.2 16.2 L 62.2 24.5 L 55.5 24.5 L 55.5 34.8 C 59.4 31.2 64.8 28.5 71.5 28.5 C 81.2 28.5 88.8 34.2 88.8 44.5 C 88.8 55 82 65 73.5 75 Z';
+
+const MODERN_KING_LEFT_CUTOUT =
+  'M 31 44 C 28.2 44 27 46.5 27.6 50.2 C 28.4 55.5 31.8 60.5 37.2 61.5 C 39.8 62 41.2 60.5 41.2 58 L 41.2 48.2 C 41.2 45.4 39.4 44 36.2 44 Z';
+
+const MODERN_KING_RIGHT_CUTOUT =
+  'M 69 44 C 71.8 44 73 46.5 72.4 50.2 C 71.6 55.5 68.2 60.5 62.8 61.5 C 60.2 62 58.8 60.5 58.8 58 L 58.8 48.2 C 58.8 45.4 60.6 44 63.8 44 Z';
+
+const MODERN_PAWN_PATH =
+  'M 23.2 89.2 C 23.2 79.5 28.5 72.8 35.8 68.2 C 39.4 66 41.4 62.2 41.4 57.5 L 36.8 57.5 C 34.4 57.5 33.2 55.8 33.5 53.6 C 33.9 50.8 36.2 49.2 39.2 48.6 C 37.2 45.6 36.2 41.8 36.2 37.8 C 36.2 29.8 42.3 23.6 50 23.6 C 57.7 23.6 63.8 29.8 63.8 37.8 C 63.8 41.8 62.8 45.6 60.8 48.6 C 63.8 49.2 66.1 50.8 66.5 53.6 C 66.8 55.8 65.6 57.5 63.2 57.5 L 58.6 57.5 C 58.6 62.2 60.6 66 64.2 68.2 C 71.5 72.8 76.8 79.5 76.8 89.2 C 76.8 91 75.6 92 74 92 L 26 92 C 24.4 92 23.2 91 23.2 89.2 Z';
+
+function ModernChessPieceSvg({
+  type,
+  color,
+  className = 'w-full h-full',
+}: Omit<PieceSvgProps, 'pieceStyle'>) {
+  const p = getModernPalette(color);
+  const sw = 2.9;
+
+  return (
+    <svg viewBox="0 0 100 100" className={className} aria-hidden="true">
+      {type === 'r' && (
+        <g>
+          <path d="M 31 41.5 L 69 41.5 L 72 75 L 28 75 Z" fill={p.fill} />
+          <path
+            d="M 30.8 41.5 L 69.2 41.5 L 72 75 L 62.5 75 C 63 62 60.5 51 54 47.5 C 45 44.5 35.5 44.5 30.5 45.5 Z"
+            fill={p.shade}
+          />
+          <path
+            d="M 31 41.5 L 69 41.5 L 72 75 L 28 75 Z"
+            fill="none"
+            stroke={p.stroke}
+            strokeWidth={sw}
+            strokeLinejoin="round"
+          />
+          <path
+            d="M 24 22.5 C 24 20.2 25.5 19 27.6 19 L 34.4 19 C 36.4 19 37.6 20.3 37.6 22.2 L 37.6 28.2 L 42 28.2 L 42 20.5 C 42 18.2 43.5 17 45.8 17 L 54.2 17 C 56.5 17 58 18.2 58 20.5 L 58 28.2 L 62.4 28.2 L 62.4 22.2 C 62.4 20.3 63.6 19 65.6 19 L 72.4 19 C 74.5 19 76 20.2 76 22.5 L 76 33.8 C 76 38.8 72.8 42 68 42 L 32 42 C 27.2 42 24 38.8 24 33.8 Z"
+            fill={p.fill}
+          />
+          <path
+            d="M 67 19 L 72.4 19 C 74.5 19 76 20.2 76 22.5 L 76 33.8 C 76 38.8 72.8 42 68 42 L 58 42 C 64 40 67.5 36.5 67.8 31.5 L 67.8 22.5 Z"
+            fill={p.shade}
+          />
+          <path
+            d="M 24 22.5 C 24 20.2 25.5 19 27.6 19 L 34.4 19 C 36.4 19 37.6 20.3 37.6 22.2 L 37.6 28.2 L 42 28.2 L 42 20.5 C 42 18.2 43.5 17 45.8 17 L 54.2 17 C 56.5 17 58 18.2 58 20.5 L 58 28.2 L 62.4 28.2 L 62.4 22.2 C 62.4 20.3 63.6 19 65.6 19 L 72.4 19 C 74.5 19 76 20.2 76 22.5 L 76 33.8 C 76 38.8 72.8 42 68 42 L 32 42 C 27.2 42 24 38.8 24 33.8 Z"
+            fill="none"
+            stroke={p.stroke}
+            strokeWidth={sw}
+            strokeLinejoin="round"
+            strokeLinecap="round"
+          />
+          <ModernBase palette={p} />
+        </g>
+      )}
+
+      {type === 'n' && (
+        <g>
+          <path d={MODERN_KNIGHT_BODY} fill={p.fill} />
+          <path
+            d="M 55 18.8 C 63.5 22.2 70 28.8 73.8 36.5 C 79.4 47.8 79.5 60 77.8 75.5 L 64.5 75.5 C 68.8 63 70.2 50 67.5 38.5 C 65 28 60.5 22.5 55 18.8 Z"
+            fill={p.shade}
+          />
+          <path
+            d="M 48 45.5 C 44.5 49.5 38 54 32 56.5 C 26 58.2 21 57.2 18.5 55 C 22.5 56 29 55 34.5 51.8 C 40 48.6 45 45.5 48 45.5 Z"
+            fill={p.shade}
+            opacity={0.85}
+          />
+          <path
+            d={MODERN_KNIGHT_BODY}
+            fill="none"
+            stroke={p.stroke}
+            strokeWidth={sw}
+            strokeLinejoin="round"
+            strokeLinecap="round"
+          />
+          <path
+            d="M 35 30.2 C 36.5 27.6 40.5 26.8 42.5 28.8 C 40.5 30.8 37.2 31.4 35 30.2 Z"
+            fill={p.eye}
+            stroke={p.stroke}
+            strokeWidth={0.8}
+            strokeLinejoin="round"
+          />
+          <path
+            d="M 40.2 16.5 C 40.6 18.8 41.2 20.5 42 21.8"
+            fill="none"
+            stroke={p.stroke}
+            strokeWidth={1.8}
+            strokeLinecap="round"
+            opacity={0.55}
+          />
+          <ModernBase palette={p} shiftX={2.5} />
+        </g>
+      )}
+
+      {type === 'b' && (
+        <g>
+          <path d={MODERN_BISHOP_MITRE} fill={p.fill} />
+          <path
+            d="M 61 25.2 C 68.5 30.8 74 41 74 52.5 C 74 61.5 71.8 69.5 69 75 L 59.5 75 C 63.5 67 66.5 57.5 66.2 47.5 C 66 38.5 63.8 30.5 61 25.2 Z"
+            fill={p.shade}
+          />
+          <path
+            d={MODERN_BISHOP_MITRE}
+            fill="none"
+            stroke={p.stroke}
+            strokeWidth={sw}
+            strokeLinejoin="round"
+            strokeLinecap="round"
+          />
+          <ModernBase palette={p} />
+        </g>
+      )}
+
+      {type === 'q' && (
+        <g>
+          <path d={MODERN_QUEEN_CROWN} fill={p.fill} />
+          <path
+            d="M 81 26.2 C 85.8 26 89.8 29.6 90 34.4 C 90.2 39.2 86.6 43.2 81.8 43.8 L 72.5 75 L 62 75 C 67.5 64 72 52 75.5 42 C 79.5 39.5 82.8 35.5 81 26.2 Z"
+            fill={p.shade}
+          />
+          <path
+            d="M 61.8 9.8 C 66.4 9.4 70.4 12.6 70.8 17.2 C 71.2 21.6 68.4 25.4 64.2 26.5 L 65.5 34.5 C 62 28 63 22 64.8 17.5 C 65.5 14 64.2 11 61.8 9.8 Z"
+            fill={p.shade}
+            opacity={0.8}
+          />
+          <path
+            d={MODERN_QUEEN_CROWN}
+            fill="none"
+            stroke={p.stroke}
+            strokeWidth={sw}
+            strokeLinejoin="round"
+            strokeLinecap="round"
+          />
+          <ModernBase palette={p} />
+        </g>
+      )}
+
+      {type === 'k' && (
+        <g>
+          <path
+            d={`${MODERN_KING_OUTER} ${MODERN_KING_LEFT_CUTOUT} ${MODERN_KING_RIGHT_CUTOUT}`}
+            fill={p.fill}
+            fillRule="evenodd"
+          />
+          <path
+            d="M 71.5 28.5 C 81.2 28.5 88.8 34.2 88.8 44.5 C 88.8 55 82 65 73.5 75 L 65.5 75 C 74.5 64 80.5 54 80.5 44 C 80.5 36.2 76.8 31 71.5 28.5 Z"
+            fill={p.shade}
+          />
+          <path
+            d={MODERN_KING_OUTER}
+            fill="none"
+            stroke={p.stroke}
+            strokeWidth={sw}
+            strokeLinejoin="round"
+            strokeLinecap="round"
+          />
+          <path
+            d={MODERN_KING_LEFT_CUTOUT}
+            fill="none"
+            stroke={p.stroke}
+            strokeWidth={sw}
+            strokeLinejoin="round"
+          />
+          <path
+            d={MODERN_KING_RIGHT_CUTOUT}
+            fill="none"
+            stroke={p.stroke}
+            strokeWidth={sw}
+            strokeLinejoin="round"
+          />
+          <ModernBase palette={p} />
+        </g>
+      )}
+
+      {type === 'p' && (
+        <g>
+          <path d={MODERN_PAWN_PATH} fill={p.fill} />
+          <path
+            d="M 54.5 24.6 C 60 26.8 63.8 32 63.8 37.8 C 63.8 42.2 62.4 45.8 60.2 48.6 L 53.5 48.6 C 56.5 44.5 58 40 57.6 35 C 57.2 30.2 56.2 26.8 54.5 24.6 Z"
+            fill={p.shade}
+          />
+          <path
+            d="M 41.4 57.5 L 58.6 57.5 C 58.6 62.2 60.6 66 64.2 68.2 C 71.5 72.8 76.8 79.5 76.8 89.2 C 76.8 91 75.6 92 74 92 L 64.5 92 C 66.5 84.5 64 76 58.5 70.5 C 53.5 65.8 49 62.5 41.4 57.5 Z"
+            fill={p.shade}
+          />
+          <path
+            d={MODERN_PAWN_PATH}
+            fill="none"
+            stroke={p.stroke}
+            strokeWidth={sw}
+            strokeLinejoin="round"
+            strokeLinecap="round"
+          />
+        </g>
+      )}
+    </svg>
+  );
+}
+
 /**
- * Renders original SVG chess pieces in either the Classic Staunton or Sculpted 3D style.
+ * Renders original SVG chess pieces in Classic Staunton, Sculpted 3D, or Modern style.
  */
 export function ChessPieceSvg({
   type,
@@ -729,6 +985,9 @@ export function ChessPieceSvg({
 
   if (style === 'sculpted') {
     return <SculptedChessPieceSvg type={type} color={color} className={className} />;
+  }
+  if (style === 'modern') {
+    return <ModernChessPieceSvg type={type} color={color} className={className} />;
   }
   return <ClassicChessPieceSvg type={type} color={color} className={className} />;
 }
