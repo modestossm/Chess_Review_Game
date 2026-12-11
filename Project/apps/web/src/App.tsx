@@ -3,12 +3,15 @@ import { Crown, FileInput, Globe, History, Moon, Scale, Sun, User, WifiOff } fro
 import { AccountModal } from './components/AccountModal';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { PieceStyleProvider, usePieceStyle } from './contexts/PieceStyleContext';
-import { PlayerAvatarProvider } from './contexts/PlayerAvatarContext';
+import { PlayerAvatarProvider, usePlayerProfile } from './contexts/PlayerAvatarContext';
 import { ThemeProvider, useTheme } from './contexts/ThemeContext';
 import { I18nProvider, useI18n } from './i18n/I18nContext';
 import { apiClient } from './services/apiClient';
 import {
+  completeOpenAiOAuthCallback,
   completeOpenRouterPkceCallback,
+  fetchAiCapabilities,
+  hasPendingOpenAiOAuthPkce,
   hasPendingOpenRouterPkce,
 } from './services/aiCoach';
 import type { StoredGame } from './services/storage';
@@ -18,15 +21,17 @@ import { ImportView } from './views/ImportView';
 import { LicensesView } from './views/LicensesView';
 import { OnlineView } from './views/OnlineView';
 import { PlayView } from './views/PlayView';
+import { ProfileView } from './views/ProfileView';
 import { ReviewView } from './views/ReviewView';
 
-type Tab = 'play' | 'online' | 'import' | 'history' | 'review' | 'licenses';
+type Tab = 'play' | 'online' | 'import' | 'history' | 'review' | 'profile' | 'licenses';
 
 function AppShell() {
   const { t, locale, setLocale } = useI18n();
   const { theme, toggleTheme } = useTheme();
   const { pieceStyle, togglePieceStyle } = usePieceStyle();
   const { user, refreshUser } = useAuth();
+  const { playerAvatarUrl, profile } = usePlayerProfile();
   const [tab, setTab] = useState<Tab>('play');
   const [activeReviewGame, setActiveReviewGame] = useState<StoredGame | null>(null);
   const [sharedReadOnly, setSharedReadOnly] = useState<boolean>(false);
@@ -57,7 +62,19 @@ function AppShell() {
     }
     const params = new URLSearchParams(window.location.search);
     const code = params.get('code');
-    if (code && hasPendingOpenRouterPkce()) {
+    const oauthState = params.get('state');
+    if (code && oauthState && hasPendingOpenAiOAuthPkce()) {
+      void fetchAiCapabilities()
+        .then((caps) => completeOpenAiOAuthCallback(code, oauthState, caps.openaiOAuth))
+        .catch(() => undefined)
+        .finally(() => {
+          params.delete('code');
+          params.delete('state');
+          const cleanSearch = params.toString();
+          const nextUrl = `${window.location.pathname}${cleanSearch ? `?${cleanSearch}` : ''}${window.location.hash}`;
+          window.history.replaceState({}, '', nextUrl);
+        });
+    } else if (code && hasPendingOpenRouterPkce()) {
       void completeOpenRouterPkceCallback(code)
         .catch(() => undefined)
         .finally(() => {
@@ -146,13 +163,16 @@ function AppShell() {
     setTab('play');
   };
 
-  const navItems: { key: Exclude<Tab, 'review'>; label: string; icon: typeof Crown }[] = [
+  const navItems: { key: Exclude<Tab, 'review' | 'profile'>; label: string; icon: typeof Crown }[] = [
     { key: 'play', label: t.nav.play, icon: Crown },
     { key: 'online', label: t.nav.online, icon: Globe },
     { key: 'import', label: t.nav.import, icon: FileInput },
     { key: 'history', label: t.nav.history, icon: History },
     { key: 'licenses', label: t.nav.licenses, icon: Scale },
   ];
+
+  const headerProfileLabel =
+    profile.displayName.trim() || user?.displayName?.trim() || t.nav.profile;
 
   return (
     <div className="h-dvh w-full overflow-hidden flex flex-col bg-stone-100 text-stone-900 dark:bg-[#161512] dark:text-stone-100">
@@ -204,14 +224,28 @@ function AppShell() {
             )}
             <button
               type="button"
-              data-testid="account-btn"
-              onClick={() => setAccountModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-2 lg:px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-200 dark:hover:bg-stone-800 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+              data-testid="nav-profile"
+              onClick={() => setTab('profile')}
+              className={`inline-flex items-center gap-1.5 px-2 lg:px-2.5 py-1 rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 transition cursor-pointer ${
+                tab === 'profile'
+                  ? 'border-emerald-500 bg-emerald-600 text-white'
+                  : 'border-stone-300 dark:border-stone-700 hover:bg-stone-200 dark:hover:bg-stone-800'
+              }`}
             >
-              <User className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-              <span className="max-w-[96px] truncate">
-                {user ? user.displayName : t.account.headerGuest}
-              </span>
+              {playerAvatarUrl ? (
+                <img
+                  src={playerAvatarUrl}
+                  alt={headerProfileLabel}
+                  className="w-5 h-5 rounded-sm object-cover shrink-0"
+                />
+              ) : (
+                <User
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    tab === 'profile' ? 'text-white' : 'text-emerald-500'
+                  }`}
+                />
+              )}
+              <span className="max-w-[96px] truncate">{headerProfileLabel}</span>
             </button>
             <button
               type="button"
@@ -297,6 +331,9 @@ function AppShell() {
             readOnlyShared={sharedReadOnly}
             onGameUpdated={(updated) => setActiveReviewGame(updated)}
           />
+        )}
+        {tab === 'profile' && (
+          <ProfileView onOpenAccountModal={() => setAccountModalOpen(true)} />
         )}
         {tab === 'licenses' && <LicensesView />}
       </main>

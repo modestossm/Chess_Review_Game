@@ -146,7 +146,7 @@ export function ReviewActionDock({
   }, [filteredPlies, moves]);
 
   const baseActionBtn =
-    'min-w-0 rounded-full h-10 sm:h-8 sm:[@media(min-height:780px)]:h-[46px] flex items-center justify-center gap-1.5 sm:gap-1 sm:[@media(min-height:780px)]:flex-col sm:[@media(min-height:780px)]:gap-0.5 px-3 sm:px-2 text-xs sm:text-[11px] font-semibold leading-none whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer';
+    'min-w-0 rounded-full h-9 sm:h-9 flex items-center justify-center gap-1.5 px-3 sm:px-2.5 text-xs font-semibold leading-none whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer';
 
   return (
     <div
