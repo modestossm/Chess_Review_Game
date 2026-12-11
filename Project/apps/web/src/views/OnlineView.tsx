@@ -1,40 +1,54 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  applyMove,
   getBoardPosition,
   getCapturedPiecesFromMoves,
+  isPromotionMove,
   type Color,
   type GameOverReason,
   type PieceType,
   type Square,
 } from '@chess/chess-core';
 import {
+  ChevronRight,
   Clock,
   Copy,
   Flag,
+  Flame,
   Globe,
   Handshake,
+  Infinity as InfinityIcon,
   Link2,
   RefreshCw,
   RotateCcw,
   Sparkles,
   Swords,
+  Timer,
   Trophy,
   Users,
   WifiOff,
+  X,
+  Zap,
 } from 'lucide-react';
-import { ChessBoard } from '../components/ChessBoard';
+import { ChessBoard, type BoardArrow } from '../components/ChessBoard';
 import { MoveList } from '../components/MoveList';
 import { PlayerBar } from '../components/PlayerBar';
 import { useAuth } from '../contexts/AuthContext';
+import { usePlayerProfile } from '../contexts/PlayerAvatarContext';
 import { useI18n } from '../i18n/I18nContext';
 import {
   RealtimeSocket,
   createPrivateRoomApi,
   ensureGuestSession,
+  getLeaderboardApi,
   getMyRankingsApi,
   joinPrivateRoomApi,
+  loadActiveOnlineRoomCode,
   loadSavedGuestSession,
+  saveActiveOnlineRoomCode,
+  type LeaderboardEntry,
   type OnlineMatchState,
+  type RatingHistoryItem,
   type TimeControlKey,
   type UserRankingsResponse,
 } from '../services/realtimeClient';
@@ -85,13 +99,17 @@ export function OnlineView({
 }: OnlineViewProps) {
   const { t } = useI18n();
   const { user } = useAuth();
+  const { profile } = usePlayerProfile();
 
   const [selectedTc, setSelectedTc] = useState<TimeControlKey>('3+2');
+  const [tcModalOpen, setTcModalOpen] = useState<boolean>(false);
   const [guestName, setGuestName] = useState<string>(
-    () => loadSavedGuestSession()?.displayName ?? '',
+    () => profile.displayName.trim() || loadSavedGuestSession()?.displayName || '',
   );
   const [joinCodeInput, setJoinCodeInput] = useState<string>('');
   const [rankings, setRankings] = useState<UserRankingsResponse['ratings'] | null>(null);
+  const [ratingHistory, setRatingHistory] = useState<RatingHistoryItem[]>([]);
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
 
   const [wsConnected, setWsConnected] = useState<boolean>(false);
   const [participantKey, setParticipantKey] = useState<string | null>(null);
@@ -99,10 +117,11 @@ export function OnlineView({
   const [match, setMatch] = useState<OnlineMatchState | null>(null);
   const [inspectPly, setInspectPly] = useState<number | null>(null);
   const [flippedOverride, setFlippedOverride] = useState<boolean | null>(null);
+  const [premove, setPremove] = useState<BoardArrow | null>(null);
   const [inviteCopied, setInviteCopied] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState<boolean>(false);
-  const [opponentDisconnectedMsg, setOpponentDisconnectedMsg] = useState<boolean>(false);
+  const [disconnectGraceSec, setDisconnectGraceSec] = useState<number | null>(null);
 
   const [displayClocks, setDisplayClocks] = useState<{
     white: number | null;
@@ -118,20 +137,45 @@ export function OnlineView({
   useEffect(() => {
     if (!user) {
       setRankings(null);
+      setRatingHistory([]);
       return;
     }
     let active = true;
     getMyRankingsApi()
       .then((res) => {
-        if (active) setRankings(res.ratings);
+        if (active) {
+          setRankings(res.ratings);
+          setRatingHistory(res.history ?? []);
+        }
       })
       .catch(() => {
-        if (active) setRankings(null);
+        if (active) {
+          setRankings(null);
+          setRatingHistory([]);
+        }
       });
     return () => {
       active = false;
     };
   }, [user, match?.status]);
+
+  // Load compact leaderboard for active ranked category
+  useEffect(() => {
+    if (match) return;
+    const spec = TIME_CONTROL_OPTIONS.find((tc) => tc.key === selectedTc);
+    const cat = spec && spec.category !== 'casual' ? spec.category : 'blitz';
+    let active = true;
+    getLeaderboardApi(cat, 5)
+      .then((res) => {
+        if (active) setLeaderboard(res.entries);
+      })
+      .catch(() => {
+        if (active) setLeaderboard([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedTc, match]);
 
   const connectSocket = useCallback(async (ensureGuestIfNeeded: boolean): Promise<RealtimeSocket> => {
     if (!user && ensureGuestIfNeeded) {
@@ -166,7 +210,8 @@ export function OnlineView({
           setMatch(msg.match);
           setInspectPly(null);
           setFlippedOverride(null);
-          setOpponentDisconnectedMsg(false);
+          setPremove(null);
+          setDisconnectGraceSec(null);
           setErrorMsg(null);
           return;
         }
@@ -175,22 +220,23 @@ export function OnlineView({
           setInspectPly(null);
           setErrorMsg(null);
           if (msg.match.white.connected && msg.match.black?.connected) {
-            setOpponentDisconnectedMsg(false);
+            setDisconnectGraceSec(null);
           }
           return;
         }
         if (msg.type === 'player:disconnected') {
-          setOpponentDisconnectedMsg(true);
+          setDisconnectGraceSec(Math.max(1, Math.ceil(msg.graceMs / 1000)));
           return;
         }
         if (msg.type === 'player:reconnected') {
-          setOpponentDisconnectedMsg(false);
+          setDisconnectGraceSec(null);
           return;
         }
         if (msg.type === 'rematch:created') {
-          setOpponentDisconnectedMsg(false);
+          setDisconnectGraceSec(null);
           setFlippedOverride(null);
           setInspectPly(null);
+          setPremove(null);
           if (msg.match) {
             setMatch(msg.match);
           } else {
@@ -228,12 +274,40 @@ export function OnlineView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
 
-  // Auto-join initial ?room=CODE
+  // Persist active roomCode in sessionStorage and re-join room whenever WS reconnects
   useEffect(() => {
-    if (!initialRoomCode) return;
-    const code = initialRoomCode.trim().toUpperCase();
-    onConsumeInitialRoomCode?.();
-    if (!code) return;
+    if (match && (match.status === 'waiting' || match.status === 'in_progress')) {
+      saveActiveOnlineRoomCode(match.roomCode);
+    } else {
+      saveActiveOnlineRoomCode(null);
+    }
+  }, [match]);
+
+  useEffect(() => {
+    if (wsConnected && match && (match.status === 'waiting' || match.status === 'in_progress')) {
+      socketRef.current?.send({ type: 'room:join', roomCode: match.roomCode });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wsConnected, match?.roomCode]);
+
+  // Countdown disconnect grace period every second
+  useEffect(() => {
+    if (disconnectGraceSec === null || disconnectGraceSec <= 0) {
+      return;
+    }
+    const timer = setInterval(() => {
+      setDisconnectGraceSec((prev) => (prev !== null && prev > 0 ? prev - 1 : prev));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [disconnectGraceSec]);
+
+  // Auto-join initial ?room=CODE or restore active match after reload
+  useEffect(() => {
+    const targetCode = initialRoomCode?.trim().toUpperCase() || loadActiveOnlineRoomCode();
+    if (initialRoomCode) {
+      onConsumeInitialRoomCode?.();
+    }
+    if (!targetCode) return;
 
     void (async () => {
       setBusy(true);
@@ -245,14 +319,22 @@ export function OnlineView({
           guestToken = guest.token;
           tokenRef.current = guest.token;
         }
-        const joined = await joinPrivateRoomApi(code, guestToken);
-        setMatch(joined);
-        const sock = await connectSocket(!user);
-        setTimeout(() => {
-          sock.send({ type: 'room:join', roomCode: joined.roomCode });
-        }, 150);
+        const joined = await joinPrivateRoomApi(targetCode, guestToken);
+        if (joined.status === 'waiting' || joined.status === 'in_progress' || initialRoomCode) {
+          setMatch(joined);
+          const sock = await connectSocket(!user);
+          setTimeout(() => {
+            sock.send({ type: 'room:join', roomCode: joined.roomCode });
+          }, 150);
+        } else {
+          saveActiveOnlineRoomCode(null);
+        }
       } catch (err) {
-        setErrorMsg((err as Error)?.message ?? 'Failed to join room');
+        if (initialRoomCode) {
+          setErrorMsg((err as Error)?.message ?? 'Failed to join room');
+        } else {
+          saveActiveOnlineRoomCode(null);
+        }
       } finally {
         setBusy(false);
       }
@@ -334,6 +416,30 @@ export function OnlineView({
     if (match.black?.key === participantKey) return 'b';
     return null;
   }, [match, participantKey]);
+
+  // Execute queued premove automatically when turn becomes myColor
+  useEffect(() => {
+    if (!premove || !match || match.status !== 'in_progress' || !myColor || match.turn !== myColor) {
+      return;
+    }
+    const promotion = isPromotionMove(match.currentFen, premove.from, premove.to) ? 'q' : undefined;
+    const legalCheck = applyMove(match.currentFen, {
+      from: premove.from,
+      to: premove.to,
+      promotion,
+    });
+    setPremove(null);
+    if (!legalCheck) {
+      return;
+    }
+    socketRef.current?.send({
+      type: 'move',
+      roomCode: match.roomCode,
+      from: premove.from,
+      to: premove.to,
+      promotion,
+    });
+  }, [match, myColor, premove]);
 
   const flipped = flippedOverride ?? myColor === 'b';
 
@@ -473,8 +579,8 @@ export function OnlineView({
       id: match.savedGameId ?? match.id,
       remoteId: match.savedGameId ?? undefined,
       createdAt: new Date().toISOString(),
-      mode: 'imported',
-      source: 'local',
+      mode: 'online',
+      source: 'online',
       whiteName: match.white.name,
       blackName: match.black?.name ?? 'Opponent',
       humanColor: myColor ?? undefined,
@@ -502,26 +608,90 @@ export function OnlineView({
         ? rankings[selectedSpec.category].elo
         : null;
 
+    const timeControlGroups: Array<{
+      category: 'bullet' | 'blitz' | 'rapid' | 'casual';
+      icon: typeof Zap;
+      accentClass: string;
+      options: typeof TIME_CONTROL_OPTIONS;
+    }> = [
+      {
+        category: 'bullet',
+        icon: Zap,
+        accentClass: 'text-amber-500',
+        options: TIME_CONTROL_OPTIONS.filter((tc) => tc.category === 'bullet'),
+      },
+      {
+        category: 'blitz',
+        icon: Flame,
+        accentClass: 'text-orange-500',
+        options: TIME_CONTROL_OPTIONS.filter((tc) => tc.category === 'blitz'),
+      },
+      {
+        category: 'rapid',
+        icon: Timer,
+        accentClass: 'text-emerald-500',
+        options: TIME_CONTROL_OPTIONS.filter((tc) => tc.category === 'rapid'),
+      },
+      {
+        category: 'casual',
+        icon: InfinityIcon,
+        accentClass: 'text-sky-500',
+        options: TIME_CONTROL_OPTIONS.filter((tc) => tc.category === 'casual'),
+      },
+    ];
+
     return (
-      <div className="h-full min-h-0 max-w-4xl w-full mx-auto overflow-y-auto py-2 space-y-4">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold flex items-center gap-2">
-            <Globe className="w-5 h-5 text-emerald-500" />
+      <div
+        data-testid="online-lobby"
+        className="h-full min-h-0 max-w-4xl w-full mx-auto flex flex-col gap-2 overflow-hidden py-1 md:block md:overflow-y-auto md:py-2 md:space-y-4"
+      >
+        <div className="shrink-0">
+          <h1 className="text-base sm:text-xl md:text-2xl font-bold flex items-center gap-2">
+            <Globe className="w-4 h-4 md:w-5 md:h-5 text-emerald-500 shrink-0" />
             {t.online.title}
           </h1>
-          <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-400 mt-0.5">
+          <p className="hidden md:block text-sm text-stone-600 dark:text-stone-400 mt-0.5">
             {t.online.subtitle}
           </p>
         </div>
 
         {errorMsg && (
-          <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-xs text-red-600 dark:text-red-400">
+          <div className="shrink-0 rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-1.5 md:px-4 md:py-2.5 text-xs text-red-600 dark:text-red-400">
             {errorMsg}
           </div>
         )}
 
-        {/* Time control selector */}
-        <div className="rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-4 space-y-3">
+        {/* Mobile compact time control trigger -> opens categorized modal */}
+        <button
+          type="button"
+          data-testid="mobile-tc-trigger"
+          onClick={() => setTcModalOpen(true)}
+          className="md:hidden shrink-0 w-full flex items-center justify-between gap-2 rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] px-3 py-2 text-left cursor-pointer hover:border-emerald-500/50 transition"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Clock className="w-4 h-4 text-emerald-500 shrink-0" />
+            <span className="text-xs font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400 truncate">
+              {t.online.timeControlLabel}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg border border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
+              <span className="font-mono">{selectedSpec.label}</span>
+              <span className="font-medium text-[11px]">
+                {t.online.categories[selectedSpec.category]}
+              </span>
+            </span>
+            {activeElo !== null && (
+              <span className="text-[11px] font-mono font-semibold text-stone-500 dark:text-stone-400">
+                {activeElo}
+              </span>
+            )}
+            <ChevronRight className="w-4 h-4 text-stone-400 shrink-0" />
+          </div>
+        </button>
+
+        {/* Desktop inline time control selector */}
+        <div className="hidden md:block rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold uppercase tracking-wider text-stone-500 flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5" />
@@ -535,7 +705,7 @@ export function OnlineView({
             )}
           </div>
 
-          <div className="grid grid-cols-3 sm:grid-cols-7 gap-2">
+          <div className="grid grid-cols-7 gap-2">
             {TIME_CONTROL_OPTIONS.map((tc) => {
               const active = selectedTc === tc.key;
               return (
@@ -560,27 +730,29 @@ export function OnlineView({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="shrink-0 grid grid-cols-1 md:grid-cols-2 gap-2 md:gap-4">
           {/* Ranked Quick Match */}
-          <div className="rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-4 flex flex-col justify-between gap-4">
-            <div className="space-y-1.5">
-              <h2 className="text-base font-bold flex items-center gap-2">
-                <Trophy className="w-4 h-4 text-amber-500" />
+          <div className="rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-2.5 md:p-4 flex flex-col justify-between gap-2 md:gap-4">
+            <div className="space-y-1">
+              <h2 className="text-sm md:text-base font-bold flex items-center gap-1.5 md:gap-2">
+                <Trophy className="w-4 h-4 text-amber-500 shrink-0" />
                 {t.online.rankedTitle}
               </h2>
-              <p className="text-xs text-stone-600 dark:text-stone-400">{t.online.rankedDesc}</p>
+              <p className="hidden md:block text-xs text-stone-600 dark:text-stone-400">
+                {t.online.rankedDesc}
+              </p>
             </div>
 
             {searchingTc ? (
-              <div className="space-y-2">
-                <div className="flex items-center justify-center gap-2 py-2 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-semibold">
+              <div className="space-y-1.5 md:space-y-2">
+                <div className="flex items-center justify-center gap-2 py-1.5 md:py-2 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-semibold">
                   <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                   {t.online.rankedSearching} ({searchingTc})
                 </div>
                 <button
                   type="button"
                   onClick={handleLeaveQueue}
-                  className="w-full py-2 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-xs font-semibold cursor-pointer"
+                  className="w-full py-1.5 md:py-2 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-xs font-semibold cursor-pointer"
                 >
                   {t.online.rankedCancelBtn}
                 </button>
@@ -591,34 +763,38 @@ export function OnlineView({
                 data-testid="ranked-join-btn"
                 disabled={selectedTc === 'unlimited'}
                 onClick={() => void handleJoinRankedQueue()}
-                className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-sm font-semibold cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 md:py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs md:text-sm font-semibold text-center leading-tight cursor-pointer"
               >
-                <Swords className="w-4 h-4" />
-                {user ? t.online.rankedJoinBtn : t.online.rankedLoginPrompt}
+                <Swords className="w-4 h-4 shrink-0" />
+                <span>{user ? t.online.rankedJoinBtn : t.online.rankedLoginPrompt}</span>
               </button>
             )}
           </div>
 
           {/* Private Room */}
-          <div className="rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-4 space-y-3">
-            <div className="space-y-1">
-              <h2 className="text-base font-bold flex items-center gap-2">
-                <Users className="w-4 h-4 text-sky-500" />
+          <div className="rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-2.5 md:p-4 space-y-2 md:space-y-3">
+            <div className="space-y-0.5 md:space-y-1">
+              <h2 className="text-sm md:text-base font-bold flex items-center gap-1.5 md:gap-2">
+                <Users className="w-4 h-4 text-sky-500 shrink-0" />
                 {t.online.privateTitle}
               </h2>
-              <p className="text-xs text-stone-600 dark:text-stone-400">{t.online.privateDesc}</p>
+              <p className="hidden md:block text-xs text-stone-600 dark:text-stone-400">
+                {t.online.privateDesc}
+              </p>
             </div>
 
             {!user && (
               <div>
-                <label className="block text-xs font-medium mb-1">{t.online.guestNameLabel}</label>
+                <label className="hidden md:block text-xs font-medium mb-1">
+                  {t.online.guestNameLabel}
+                </label>
                 <input
                   type="text"
                   maxLength={40}
                   value={guestName}
                   onChange={(e) => setGuestName(e.target.value)}
                   placeholder={t.online.guestNamePlaceholder}
-                  className="w-full rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 px-3 py-1.5 text-sm"
+                  className="w-full rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 px-2.5 py-1.5 text-xs md:text-sm"
                 />
               </div>
             )}
@@ -628,32 +804,197 @@ export function OnlineView({
               data-testid="create-private-room-btn"
               disabled={busy}
               onClick={() => void handleCreatePrivateRoom()}
-              className="w-full inline-flex items-center justify-center gap-2 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
+              className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-xs md:text-sm font-semibold text-center leading-tight cursor-pointer"
             >
-              <Link2 className="w-4 h-4" />
-              {t.online.createRoomBtn}
+              <Link2 className="w-4 h-4 shrink-0" />
+              <span>{t.online.createRoomBtn}</span>
             </button>
 
-            <div className="flex gap-2 pt-1">
+            <div className="flex gap-2">
               <input
                 type="text"
                 value={joinCodeInput}
                 onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
                 placeholder={t.online.roomCodePlaceholder}
-                className="flex-1 min-w-0 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 px-3 py-1.5 text-sm font-mono uppercase"
+                className="flex-1 min-w-0 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 px-2.5 py-1.5 text-xs md:text-sm font-mono uppercase"
               />
               <button
                 type="button"
                 data-testid="join-private-room-btn"
                 disabled={busy || !joinCodeInput.trim()}
                 onClick={() => void handleJoinPrivateRoom()}
-                className="px-3 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-40 text-xs font-semibold cursor-pointer"
+                className="px-3 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-40 text-xs font-semibold shrink-0 cursor-pointer"
               >
                 {t.online.joinRoomBtn}
               </button>
             </div>
           </div>
         </div>
+
+        {/* Rankings & Leaderboard (fills remaining vertical space cleanly on mobile without page scroll) */}
+        <div className="flex-1 min-h-0 flex flex-col gap-2 overflow-hidden md:grid md:grid-cols-2 md:gap-4 md:overflow-visible">
+          {user && rankings && (
+            <div className="shrink-0 rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-2.5 md:p-4 space-y-2 md:space-y-3">
+              <h2 className="text-xs md:text-sm font-bold flex items-center gap-1.5 md:gap-2">
+                <Trophy className="w-3.5 h-3.5 md:w-4 md:h-4 text-emerald-500 shrink-0" />
+                {t.online.allRatingsTitle}
+              </h2>
+              <div className="grid grid-cols-3 gap-1.5 md:gap-2 text-center">
+                {(['bullet', 'blitz', 'rapid'] as const).map((cat) => (
+                  <div key={cat} className="rounded-lg bg-stone-100 dark:bg-stone-900 p-1.5 md:p-2.5">
+                    <div className="text-[10px] md:text-[11px] text-stone-500">
+                      {t.online.categories[cat]}
+                    </div>
+                    <div className="text-sm md:text-base font-bold font-mono">
+                      {rankings[cat].elo}
+                    </div>
+                    <div className="hidden md:block text-[10px] text-stone-500">
+                      {rankings[cat].wins}W / {rankings[cat].draws}D / {rankings[cat].losses}L
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {ratingHistory.length > 0 && (
+                <div className="hidden md:block space-y-1">
+                  <p className="text-[11px] font-semibold text-stone-500 uppercase tracking-wider">
+                    {t.online.eloHistoryTitle}
+                  </p>
+                  <div className="space-y-1 max-h-24 overflow-y-auto pr-1">
+                    {ratingHistory.slice(0, 5).map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between text-xs px-2 py-1 rounded bg-stone-100/70 dark:bg-stone-900/70"
+                      >
+                        <span className="capitalize">{item.category}</span>
+                        <span className="font-mono">
+                          {item.eloAfter}{' '}
+                          <span
+                            className={
+                              item.delta >= 0
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-red-500'
+                            }
+                          >
+                            ({item.delta >= 0 ? `+${item.delta}` : item.delta})
+                          </span>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div
+            className={`flex-1 min-h-0 flex flex-col rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-2.5 md:p-4 space-y-1.5 md:space-y-2.5 overflow-hidden ${
+              !(user && rankings) ? 'md:col-span-2' : ''
+            }`}
+          >
+            <h2 className="shrink-0 text-xs md:text-sm font-bold flex items-center gap-1.5 md:gap-2">
+              <Trophy className="w-3.5 h-3.5 md:w-4 md:h-4 text-amber-500 shrink-0" />
+              {t.online.leaderboardTitle} (
+              {t.online.categories[selectedSpec.category !== 'casual' ? selectedSpec.category : 'blitz']})
+            </h2>
+            {leaderboard.length === 0 ? (
+              <p className="text-xs text-stone-500 dark:text-stone-400">{t.online.noRankingYet}</p>
+            ) : (
+              <div className="flex-1 min-h-0 overflow-y-auto space-y-1 pr-0.5">
+                {leaderboard.map((entry, idx) => (
+                  <div
+                    key={entry.userId}
+                    className="flex items-center justify-between text-xs px-2 py-1 md:px-2.5 md:py-1.5 rounded-lg bg-stone-100/70 dark:bg-stone-900/70"
+                  >
+                    <span className="font-medium truncate">
+                      #{idx + 1} {entry.displayName}
+                    </span>
+                    <span className="font-mono font-bold shrink-0">
+                      {entry.elo}{' '}
+                      <span className="text-[10px] font-normal text-stone-500">
+                        ({entry.gamesPlayed})
+                      </span>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Mobile categorized Time Control Modal */}
+        {tcModalOpen && (
+          <div
+            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-3 md:hidden"
+            onClick={() => setTcModalOpen(false)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              data-testid="mobile-tc-modal"
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm rounded-2xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#1f1d1a] p-4 shadow-2xl space-y-3.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-bold flex items-center gap-1.5">
+                  <Clock className="w-4 h-4 text-emerald-500" />
+                  {t.online.timeControlLabel}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setTcModalOpen(false)}
+                  aria-label={t.account.close}
+                  className="p-1 rounded-lg hover:bg-stone-200 dark:hover:bg-stone-800 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                {timeControlGroups.map((group) => {
+                  const GroupIcon = group.icon;
+                  return (
+                    <div key={group.category} className="space-y-1.5">
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+                        <GroupIcon className={`w-3.5 h-3.5 ${group.accentClass}`} />
+                        {t.online.categories[group.category]}
+                      </div>
+                      <div
+                        className={`grid gap-2 ${
+                          group.options.length > 1 ? 'grid-cols-2' : 'grid-cols-1'
+                        }`}
+                      >
+                        {group.options.map((tc) => {
+                          const active = selectedTc === tc.key;
+                          return (
+                            <button
+                              key={tc.key}
+                              type="button"
+                              data-testid={`modal-tc-${tc.key}`}
+                              onClick={() => {
+                                setSelectedTc(tc.key);
+                                setTcModalOpen(false);
+                              }}
+                              className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 transition cursor-pointer ${
+                                active
+                                  ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                  : 'border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800'
+                              }`}
+                            >
+                              <span className="text-sm font-bold font-mono">{tc.label}</span>
+                              <span className="text-xs text-stone-500 dark:text-stone-400">
+                                {t.online.categories[tc.category]}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -714,8 +1055,11 @@ export function OnlineView({
           flipped={flipped}
           interactive={canMoveOnBoard}
           allowedColor={myColor ?? 'both'}
+          canPremove={match.status === 'in_progress' && myColor !== null && match.turn !== myColor}
           allowDrawing
           lastMove={lastMove ? { from: lastMove.from, to: lastMove.to } : null}
+          premove={premove}
+          onPremoveChange={setPremove}
           onMove={handleMove}
           promotionPromptLabel={t.play.choosePromotion}
         />
@@ -774,7 +1118,12 @@ export function OnlineView({
               </button>
               <button
                 type="button"
-                onClick={() => setMatch(null)}
+                onClick={() => {
+                  saveActiveOnlineRoomCode(null);
+                  setPremove(null);
+                  setDisconnectGraceSec(null);
+                  setMatch(null);
+                }}
                 className="px-2 py-1 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-xs font-medium cursor-pointer"
               >
                 {t.online.backToLobby}
@@ -789,9 +1138,9 @@ export function OnlineView({
             </div>
           )}
 
-          {opponentDisconnectedMsg && match.status === 'in_progress' && (
+          {disconnectGraceSec !== null && match.status === 'in_progress' && (
             <div className="rounded-lg bg-amber-500/15 px-2.5 py-1.5 text-xs text-amber-600 dark:text-amber-400">
-              {t.online.opponentDisconnected}
+              {t.online.opponentDisconnected} ({disconnectGraceSec}s)
             </div>
           )}
 
@@ -823,7 +1172,7 @@ export function OnlineView({
 
           {match.status === 'in_progress' && (
             <p className="text-[11px] text-stone-500 dark:text-stone-400">
-              {t.online.evalDisabledHint}
+              {premove ? t.online.premoveHint : t.online.evalDisabledHint}
             </p>
           )}
         </div>

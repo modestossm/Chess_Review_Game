@@ -62,6 +62,9 @@ export function HistoryView({ onOpenReview }: HistoryViewProps) {
     if (game.mode === 'pass-and-play') {
       return t.history.modePassAndPlay;
     }
+    if (game.mode === 'online') {
+      return t.history.modeOnline;
+    }
     return t.history.modeImported;
   };
 

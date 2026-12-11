@@ -40,6 +40,7 @@ import { PlayerBar } from '../components/PlayerBar';
 import { ReviewStatsCard } from '../components/ReviewStatsCard';
 import { useAuth } from '../contexts/AuthContext';
 import { usePieceStyle } from '../contexts/PieceStyleContext';
+import { usePlayerProfile } from '../contexts/PlayerAvatarContext';
 import { useI18n } from '../i18n/I18nContext';
 import {
   analyzeSinglePosition,
@@ -70,6 +71,7 @@ function createGameId(): string {
 export function PlayView({ initialFen, onConsumeInitialFen, onOpenReview }: PlayViewProps) {
   const { t } = useI18n();
   const { user } = useAuth();
+  const { profile } = usePlayerProfile();
   const { pieceStyle, setPieceStyle } = usePieceStyle();
   const userRef = useRef(user);
   userRef.current = user;
@@ -677,11 +679,13 @@ export function PlayView({ initialFen, onConsumeInitialFen, onOpenReview }: Play
   const topColor: Color = boardFlipped ? 'w' : 'b';
   const bottomColor: Color = boardFlipped ? 'b' : 'w';
 
+  const resolvedPlayerName = profile.displayName.trim() || user?.displayName?.trim() || t.play.you;
+
   const getPlayerLabel = (c: Color) => {
     if (mode === 'bot') {
-      return c === humanColor ? t.play.you : `Bot (${activeProfile.elo} Elo)`;
+      return c === humanColor ? resolvedPlayerName : `Bot (${activeProfile.elo} Elo)`;
     }
-    return c === 'w' ? t.play.player1 : t.play.player2;
+    return c === 'w' ? (profile.displayName.trim() || user?.displayName?.trim() || t.play.player1) : t.play.player2;
   };
 
   const tierLabel = (tierKey: (typeof BOT_PROFILES)[number]['tierKey']) => {

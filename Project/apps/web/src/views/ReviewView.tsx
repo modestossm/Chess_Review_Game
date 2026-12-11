@@ -121,7 +121,7 @@ function buildAiCacheKey(
   config: AiCoachConfig,
   locale: string,
 ): string {
-  return `${gameId}:${ply}:${config.provider}:${config.model}:${config.tone}:${locale}`;
+  return `${gameId}:${ply}:${config.provider}:${config.model}:${config.tone}:${config.reasoningEffort ?? 'auto'}:${locale}`;
 }
 
 export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: ReviewViewProps) {
@@ -1027,8 +1027,9 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
       };
       await saveCachedAiExplanation(cached);
       setAiExplanations((prev) => ({ ...prev, [targetMove.ply]: cached }));
-    } catch {
-      setAiError(t.review.aiError);
+    } catch (err) {
+      const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
+      setAiError(`${t.review.aiError}${detail}`);
     } finally {
       setAiBusy(false);
     }
@@ -1073,8 +1074,9 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
         await saveCachedAiExplanation(cached);
         setAiExplanations((prev) => ({ ...prev, [targetMove.ply]: cached }));
       }
-    } catch {
-      setAiError(t.review.aiError);
+    } catch (err) {
+      const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
+      setAiError(`${t.review.aiError}${detail}`);
     } finally {
       setAiBatchBusy(false);
     }
@@ -1087,6 +1089,7 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
       return;
     }
 
+    setQuestionInput('');
     setQuestionBusy(true);
     setQuestionAnswer(null);
 
@@ -1140,10 +1143,11 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
           verifiedCandidate,
         });
       }
-    } catch {
+    } catch (err) {
+      const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
       setQuestionAnswer({
         question: q,
-        error: t.review.aiError,
+        error: `${t.review.aiError}${detail}`,
       });
     } finally {
       setQuestionBusy(false);
@@ -1621,7 +1625,7 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
                           {t.review.engineEvalLabel}: {activeAiEntry.engineEval} · {activeAiEntry.model}
                         </span>
                       </div>
-                      <p className="text-sm text-stone-800 dark:text-stone-100 leading-relaxed">
+                      <p className="text-xs text-stone-800 dark:text-stone-100 leading-snug lg:leading-relaxed">
                         {activeAiEntry.text}
                       </p>
                     </div>
@@ -1630,8 +1634,14 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
                   {questionAnswer && (
                     <div
                       data-testid="ai-question-answer"
-                      className="rounded-lg border border-stone-200 dark:border-stone-700 bg-white/80 dark:bg-stone-950/70 p-2 space-y-1 text-xs"
+                      className="rounded-lg border border-stone-200 dark:border-stone-700 bg-white/80 dark:bg-stone-950/70 p-2 space-y-1.5 text-xs"
                     >
+                      <p
+                        data-testid="ai-question-title"
+                        className="font-semibold text-xs text-stone-900 dark:text-stone-100 leading-snug border-b border-stone-200/80 dark:border-stone-800 pb-1"
+                      >
+                        {questionAnswer.question}
+                      </p>
                       {questionAnswer.verifiedCandidate && (
                         <div className="flex flex-wrap items-center justify-between gap-1 text-emerald-700 dark:text-emerald-300 font-medium">
                           <span>
@@ -1647,7 +1657,7 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
                         </div>
                       )}
                       {questionAnswer.aiText && (
-                        <p className="text-sm text-stone-800 dark:text-stone-100 leading-relaxed">
+                        <p className="text-xs text-stone-800 dark:text-stone-100 leading-snug lg:leading-relaxed">
                           <span className="inline-block mr-1.5 px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold uppercase">
                             {t.review.generatedByAi}
                           </span>
