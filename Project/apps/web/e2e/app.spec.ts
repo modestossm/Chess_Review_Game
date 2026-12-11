@@ -23,24 +23,14 @@ test.describe('Chess Review Game Stage 1 E2E', () => {
     await expect(page.getByTestId('bot-elo-select')).toHaveCount(0);
     await expect(page.getByTestId('play-moves-panel')).toBeVisible();
 
-    // Bot portrait and uploadable human player avatar slot
+    // Bot portrait and read-only human player avatar slot during the match
     const botAvatar = page.getByTestId('bot-avatar-img');
     await expect(botAvatar).toBeVisible();
     await expect(botAvatar).toHaveAttribute('src', /\/avatars\/bot-default\.png$/);
 
     await expect(page.getByTestId('player-avatar-slot')).toBeVisible();
-    const tinyPng = Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII=',
-      'base64',
-    );
-    await page.getByTestId('player-avatar-input').setInputFiles({
-      name: 'avatar.png',
-      mimeType: 'image/png',
-      buffer: tinyPng,
-    });
-    await expect(page.getByTestId('player-avatar-img')).toBeVisible();
-    await page.getByTestId('clear-player-avatar-btn').click();
-    await expect(page.getByTestId('player-avatar-img')).toHaveCount(0);
+    await expect(page.getByTestId('player-avatar-input')).toHaveCount(0);
+    await expect(page.getByTestId('clear-player-avatar-btn')).toHaveCount(0);
 
     const boardSquare = page.locator('[data-square="a8"]');
     await boardSquare.scrollIntoViewIfNeeded();
@@ -836,24 +826,14 @@ test.describe('Chess Review Game Stage 1 E2E', () => {
     await expect(page.getByTestId('bot-elo-select')).toHaveCount(0);
     await expect(page.getByTestId('play-moves-panel')).toBeVisible();
 
-    // Bot portrait and uploadable human player avatar slot
+    // Bot portrait and read-only human player avatar slot during the match
     const botAvatar = page.getByTestId('bot-avatar-img');
     await expect(botAvatar).toBeVisible();
     await expect(botAvatar).toHaveAttribute('src', /\/avatars\/bot-default\.png$/);
 
     await expect(page.getByTestId('player-avatar-slot')).toBeVisible();
-    const tinyPng = Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII=',
-      'base64',
-    );
-    await page.getByTestId('player-avatar-input').setInputFiles({
-      name: 'avatar.png',
-      mimeType: 'image/png',
-      buffer: tinyPng,
-    });
-    await expect(page.getByTestId('player-avatar-img')).toBeVisible();
-    await page.getByTestId('clear-player-avatar-btn').click();
-    await expect(page.getByTestId('player-avatar-img')).toHaveCount(0);
+    await expect(page.getByTestId('player-avatar-input')).toHaveCount(0);
+    await expect(page.getByTestId('clear-player-avatar-btn')).toHaveCount(0);
 
     await page.locator('[data-square="e2"]').click();
     await page.locator('[data-square="e4"]').click();
