@@ -37,6 +37,11 @@ services:
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
+      AI_PROXY_ENABLED: ${AI_PROXY_ENABLED:-true}
+      OPENAI_OAUTH_CLIENT_ID: ${OPENAI_OAUTH_CLIENT_ID:-}
+      OPENAI_OAUTH_AUTHORIZE_URL: ${OPENAI_OAUTH_AUTHORIZE_URL:-https://auth.openai.com/oauth/authorize}
+      OPENAI_OAUTH_TOKEN_URL: ${OPENAI_OAUTH_TOKEN_URL:-https://auth.openai.com/oauth/token}
+      OPENAI_OAUTH_SCOPES: ${OPENAI_OAUTH_SCOPES:-openid profile model.request}
     networks:
       - proxy-network
       - chess-internal
