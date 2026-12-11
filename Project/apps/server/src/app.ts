@@ -25,7 +25,19 @@ export interface BuildAppOptions {
   disableRateLimit?: boolean;
   disableLogging?: boolean;
   realtimeTimings?: Partial<RealtimeTimingConfig>;
+  aiFetch?: typeof fetch;
+  loggerStream?: NodeJS.WritableStream;
 }
+
+const LOGGER_REDACT_PATHS = [
+  'req.headers.authorization',
+  'req.headers.cookie',
+  'req.headers["x-api-key"]',
+  'req.headers["x-provider-api-key"]',
+  'req.headers["x-goog-api-key"]',
+  '*.apiKey',
+  '*.api_key',
+];
 
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
   const { config, db, pingDb, emailSender } = options;
@@ -35,6 +47,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       ? false
       : {
           level: config.NODE_ENV === 'production' ? 'info' : 'debug',
+          redact: {
+            paths: LOGGER_REDACT_PATHS,
+            censor: '[REDACTED]',
+          },
+          ...(options.loggerStream ? { stream: options.loggerStream } : {}),
         },
     trustProxy: true,
     bodyLimit: 5 * 1024 * 1024, // 5MB max to accommodate full game review JSON payloads
@@ -89,8 +106,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     timings: options.realtimeTimings,
   });
 
-  // Structured stage 5 placeholders
-  createAiModule();
+  const aiModule = createAiModule({
+    config,
+    fetchImpl: options.aiFetch,
+  });
+  // Structured stage 5.2 billing placeholder
   createBillingModule();
 
   app.addHook('onClose', async () => {
@@ -118,6 +138,9 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   reviewModule.registerRoutes(app, authenticate);
   rankingModule.registerRoutes(app, authenticate);
   realtimeModule.registerRoutes(app, {
+    disableRateLimit: options.disableRateLimit,
+  });
+  aiModule.registerRoutes(app, {
     disableRateLimit: options.disableRateLimit,
   });
 

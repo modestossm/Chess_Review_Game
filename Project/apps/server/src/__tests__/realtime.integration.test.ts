@@ -1,4 +1,12 @@
+import { PGlite } from '@electric-sql/pglite';
+import { sql } from 'drizzle-orm';
+import { drizzle as drizzlePglite } from 'drizzle-orm/pglite';
+import { migrate as migratePglite } from 'drizzle-orm/pglite/migrator';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../app.js';
+import { loadConfig } from '../shared/config.js';
+import { getDefaultMigrationsFolder, type ServerDb } from '../shared/db.js';
+import { ConsoleEmailSender } from '../shared/email/index.js';
 import { createTestContext, type TestContext } from './testDb.js';
 
 interface WsQueue {
@@ -315,6 +323,16 @@ describe('Realtime Multiplayer, Clocks, Reconnect & Ranking Integration', () => 
     expect(rankData.ratings.blitz.wins).toBe(1);
     expect(rankData.history[0]?.delta).toBe(16);
 
+    // Leaderboard reflects updated Elo without leaking user emails
+    const lbRes = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/ranking/leaderboard?category=blitz&limit=10',
+    });
+    expect(lbRes.statusCode).toBe(200);
+    expect(lbRes.body).not.toContain('@example.com');
+    const lbBody = lbRes.json() as { entries: Array<{ displayName: string; elo: number }> };
+    expect(lbBody.entries[0]?.elo).toBe(1216);
+
     // Post-match cached review flow: Player A saves review, Player B reads cached review
     const saveRev = await ctx.app.inject({
       method: 'PUT',
@@ -518,6 +536,121 @@ describe('Realtime Multiplayer, Clocks, Reconnect & Ranking Integration', () => 
       ws2.close();
     } finally {
       await clockCtx.close();
+    }
+  });
+
+  it('rehydrates an active match from Postgres after server restart', async () => {
+    const pglite = new PGlite();
+    const db = drizzlePglite(pglite);
+    await migratePglite(db, { migrationsFolder: getDefaultMigrationsFolder() });
+    const compatibleDb = db as unknown as ServerDb;
+    const config = loadConfig({
+      NODE_ENV: 'test',
+      JWT_SECRET: 'test-rehydration-secret-at-least-32-chars',
+      APP_ORIGIN: 'http://localhost:5173',
+      COOKIE_SECURE: 'false',
+    });
+    const emailSender = new ConsoleEmailSender({ logToConsole: false });
+    const pingDb = async () => {
+      await compatibleDb.execute(sql`SELECT 1`);
+      return true;
+    };
+
+    const app1 = await buildApp({
+      config,
+      db: compatibleDb,
+      pingDb,
+      emailSender,
+      disableRateLimit: true,
+      disableLogging: true,
+    });
+    const addr1 = await app1.listen({ host: '127.0.0.1', port: 0 });
+    const wsAddr1 = addr1.replace(/^http/, 'ws');
+
+    const g1 = (await (
+      await fetch(`${addr1}/api/realtime/guest-token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ displayName: 'RestartW' }),
+      })
+    ).json()) as { token: string };
+    const g2 = (await (
+      await fetch(`${addr1}/api/realtime/guest-token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ displayName: 'RestartB' }),
+      })
+    ).json()) as { token: string };
+
+    const { match } = (await (
+      await fetch(`${addr1}/api/realtime/rooms`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-guest-token': g1.token },
+        body: JSON.stringify({ timeControlKey: '5+0' }),
+      })
+    ).json()) as { match: { roomCode: string } };
+
+    await fetch(`${addr1}/api/realtime/rooms/${match.roomCode}/join`, {
+      method: 'POST',
+      headers: { 'x-guest-token': g2.token },
+    });
+
+    const ws1a = await openWsClient(`${wsAddr1}/ws?token=${encodeURIComponent(g1.token)}`);
+    const ws2a = await openWsClient(`${wsAddr1}/ws?token=${encodeURIComponent(g2.token)}`);
+    await ws1a.next((m) => m.type === 'connected');
+    await ws2a.next((m) => m.type === 'connected');
+    ws1a.send({ type: 'room:join', roomCode: match.roomCode });
+    ws2a.send({ type: 'room:join', roomCode: match.roomCode });
+    await ws1a.next((m) => m.type === 'match:state');
+    await ws2a.next((m) => m.type === 'match:state');
+
+    ws1a.send({ type: 'move', roomCode: match.roomCode, from: 'e2', to: 'e4' });
+    await ws2a.next((m) => m.type === 'match:state' && (m.match as { moves: unknown[] }).moves.length === 1);
+    ws2a.send({ type: 'move', roomCode: match.roomCode, from: 'e7', to: 'e5' });
+    await ws1a.next((m) => m.type === 'match:state' && (m.match as { moves: unknown[] }).moves.length === 2);
+
+    ws1a.close();
+    ws2a.close();
+    await app1.close();
+
+    // Start fresh Fastify server instance against same DB (empty in-memory rooms map)
+    const app2 = await buildApp({
+      config,
+      db: compatibleDb,
+      pingDb,
+      emailSender,
+      disableRateLimit: true,
+      disableLogging: true,
+    });
+    const addr2 = await app2.listen({ host: '127.0.0.1', port: 0 });
+    const wsAddr2 = addr2.replace(/^http/, 'ws');
+
+    try {
+      const ws1b = await openWsClient(`${wsAddr2}/ws?token=${encodeURIComponent(g1.token)}`);
+      const ws2b = await openWsClient(`${wsAddr2}/ws?token=${encodeURIComponent(g2.token)}`);
+      await ws1b.next((m) => m.type === 'connected');
+      await ws2b.next((m) => m.type === 'connected');
+
+      ws1b.send({ type: 'room:join', roomCode: match.roomCode });
+      const rehydrated = await ws1b.next((m) => m.type === 'match:state');
+      expect((rehydrated.match as { moves: unknown[]; status: string }).status).toBe('in_progress');
+      expect((rehydrated.match as { moves: unknown[] }).moves.length).toBe(2);
+
+      ws2b.send({ type: 'room:join', roomCode: match.roomCode });
+      await ws2b.next((m) => m.type === 'match:state');
+
+      // Continue playing from rehydrated state
+      ws1b.send({ type: 'move', roomCode: match.roomCode, from: 'f1', to: 'c4' });
+      const nextState = await ws2b.next(
+        (m) => m.type === 'match:state' && (m.match as { moves: unknown[] }).moves.length === 3,
+      );
+      expect((nextState.match as { moves: Array<{ san: string }> }).moves[2]?.san).toBe('Bc4');
+
+      ws1b.close();
+      ws2b.close();
+    } finally {
+      await app2.close();
+      await pglite.close();
     }
   });
 });

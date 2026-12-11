@@ -622,12 +622,109 @@ export class RealtimeRoomManager {
     return this.toSnapshot(room);
   }
 
+  private async ensureRoomLoaded(rawCode: string): Promise<ActiveRoom | null> {
+    const code = rawCode.trim().toUpperCase();
+    const cached = this.roomsByCode.get(code);
+    if (cached) {
+      return cached;
+    }
+
+    const [row] = await this.db
+      .select()
+      .from(matches)
+      .where(eq(matches.roomCode, code))
+      .limit(1);
+
+    if (!row) {
+      return null;
+    }
+
+    const tc = getTimeControl(row.timeControlKey);
+    if (!tc) {
+      return null;
+    }
+
+    const whiteParticipant: ParticipantIdentity = row.whiteUserId
+      ? { kind: 'user', userId: row.whiteUserId, displayName: row.whiteName }
+      : { kind: 'guest', guestId: row.whiteGuestId ?? '', displayName: row.whiteName };
+
+    const blackParticipant: ParticipantIdentity | null = row.blackUserId
+      ? { kind: 'user', userId: row.blackUserId, displayName: row.blackName ?? 'Opponent' }
+      : row.blackGuestId
+        ? { kind: 'guest', guestId: row.blackGuestId, displayName: row.blackName ?? 'Guest' }
+        : null;
+
+    const whiteSeat: SeatInfo = {
+      participant: whiteParticipant,
+      key: participantKey(whiteParticipant),
+    };
+    const blackSeat: SeatInfo | null = blackParticipant
+      ? { participant: blackParticipant, key: participantKey(blackParticipant) }
+      : null;
+
+    const positionCounts = new Map<string, number>();
+    positionCounts.set(positionKey(row.startingFen), 1);
+    for (const mv of row.movesJson) {
+      const pKey = positionKey(mv.fenAfter);
+      positionCounts.set(pKey, (positionCounts.get(pKey) ?? 0) + 1);
+    }
+
+    const status = row.status as MatchStatus;
+    const room: ActiveRoom = {
+      id: row.id,
+      roomCode: row.roomCode,
+      kind: row.kind as 'private' | 'ranked',
+      timeControl: tc,
+      status,
+      result: row.result as '1-0' | '0-1' | '1/2-1/2' | '*',
+      terminationReason: row.terminationReason,
+      white: whiteSeat,
+      black: blackSeat,
+      startingFen: row.startingFen,
+      currentFen: row.currentFen,
+      moves: row.movesJson,
+      pgn: row.pgn,
+      positionCounts,
+      turn: row.turn as Color,
+      whiteTimeMs: row.whiteTimeMs,
+      blackTimeMs: row.blackTimeMs,
+      lastClockTickAt: status === 'in_progress' && row.movesJson.length > 0 ? Date.now() : null,
+      startedAt: row.startedAt,
+      endedAt: row.endedAt,
+      drawOfferFrom: null,
+      rematchOfferFrom: null,
+      rematchRoomCode: null,
+      rematchMatchId: row.rematchMatchId,
+      savedGameId: row.savedGameId,
+      ratingChanges:
+        row.kind === 'ranked' && (status === 'finished' || status === 'abandoned')
+          ? await this.rankingGateway.getMatchRatingChange(row.id)
+          : null,
+      sockets: new Map(),
+      abortTimer: null,
+      clockTimer: null,
+      disconnectTimers: new Map(),
+    };
+
+    this.roomsByCode.set(room.roomCode, room);
+    this.roomsById.set(room.id, room);
+
+    if (status === 'in_progress') {
+      if (room.moves.length < 2) {
+        this.scheduleFirstMoveAbort(room);
+      }
+      this.scheduleClockTimeout(room);
+    }
+
+    return room;
+  }
+
   async joinPrivateRoom(
     joiner: ParticipantIdentity,
     rawCode: string,
   ): Promise<MatchStateSnapshot> {
     const code = rawCode.trim().toUpperCase();
-    const room = this.roomsByCode.get(code);
+    const room = await this.ensureRoomLoaded(code);
     if (!room) {
       throw new NotFoundError('Room not found', 'ROOM_NOT_FOUND');
     }
@@ -781,7 +878,7 @@ export class RealtimeRoomManager {
     rawCode: string,
   ): Promise<void> {
     const code = rawCode.trim().toUpperCase();
-    const room = this.roomsByCode.get(code);
+    const room = await this.ensureRoomLoaded(code);
     if (!room) {
       sendJson(socket, {
         type: 'error',
@@ -835,8 +932,20 @@ export class RealtimeRoomManager {
     const key = participantKey(participant);
     const queue = this.queues.get(tc.key) ?? [];
 
-    // Find another player in queue (different userId)
-    const opponentIdx = queue.findIndex((entry) => entry.key !== key && entry.socket.readyState === 1);
+    // Find another player in queue (different userId) with closest Elo
+    let opponentIdx = -1;
+    let bestEloDiff = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < queue.length; i += 1) {
+      const entry = queue[i]!;
+      if (entry.key === key || entry.socket.readyState !== 1) {
+        continue;
+      }
+      const diff = Math.abs(entry.elo - elo);
+      if (diff < bestEloDiff) {
+        bestEloDiff = diff;
+        opponentIdx = i;
+      }
+    }
     if (opponentIdx === -1) {
       queue.push({
         participant,
@@ -913,7 +1022,7 @@ export class RealtimeRoomManager {
       promotion?: PieceType;
     },
   ): Promise<void> {
-    const room = this.roomsByCode.get(payload.roomCode.trim().toUpperCase());
+    const room = await this.ensureRoomLoaded(payload.roomCode);
     if (!room) {
       sendJson(socket, { type: 'error', code: 'ROOM_NOT_FOUND', message: 'Room not found' });
       return;
@@ -1055,7 +1164,7 @@ export class RealtimeRoomManager {
     participant: ParticipantIdentity,
     roomCode: string,
   ): Promise<void> {
-    const room = this.roomsByCode.get(roomCode.trim().toUpperCase());
+    const room = await this.ensureRoomLoaded(roomCode);
     if (!room || room.status !== 'in_progress') {
       sendJson(socket, { type: 'error', code: 'MATCH_NOT_ACTIVE', message: 'Match is not active' });
       return;
@@ -1075,7 +1184,7 @@ export class RealtimeRoomManager {
     roomCode: string,
     action: 'offer' | 'accept' | 'decline',
   ): Promise<void> {
-    const room = this.roomsByCode.get(roomCode.trim().toUpperCase());
+    const room = await this.ensureRoomLoaded(roomCode);
     if (!room || room.status !== 'in_progress') {
       sendJson(socket, { type: 'error', code: 'MATCH_NOT_ACTIVE', message: 'Match is not active' });
       return;
@@ -1119,7 +1228,7 @@ export class RealtimeRoomManager {
     roomCode: string,
     action: 'offer' | 'accept',
   ): Promise<void> {
-    const room = this.roomsByCode.get(roomCode.trim().toUpperCase());
+    const room = await this.ensureRoomLoaded(roomCode);
     if (!room || !room.black) {
       sendJson(socket, { type: 'error', code: 'ROOM_NOT_FOUND', message: 'Room not found' });
       return;

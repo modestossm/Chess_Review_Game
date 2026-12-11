@@ -32,6 +32,11 @@ const envSchema = z.object({
   SMTP_PORT: z.coerce.number().int().positive().optional(),
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
+  AI_PROXY_ENABLED: booleanFromEnv,
+  OPENAI_OAUTH_CLIENT_ID: z.string().optional(),
+  OPENAI_OAUTH_AUTHORIZE_URL: z.string().url().default('https://auth.openai.com/oauth/authorize'),
+  OPENAI_OAUTH_TOKEN_URL: z.string().url().default('https://auth.openai.com/oauth/token'),
+  OPENAI_OAUTH_SCOPES: z.string().default('openid profile model.request'),
 });
 
 export interface ServerConfig {
@@ -52,6 +57,11 @@ export interface ServerConfig {
   SMTP_PORT?: number;
   SMTP_USER?: string;
   SMTP_PASS?: string;
+  AI_PROXY_ENABLED: boolean;
+  OPENAI_OAUTH_CLIENT_ID?: string;
+  OPENAI_OAUTH_AUTHORIZE_URL: string;
+  OPENAI_OAUTH_TOKEN_URL: string;
+  OPENAI_OAUTH_SCOPES: string;
 }
 
 const DEV_FALLBACK_JWT_SECRET = 'dev-only-insecure-jwt-secret-change-in-production-32chars';
@@ -88,5 +98,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     SMTP_PORT: parsed.SMTP_PORT,
     SMTP_USER: parsed.SMTP_USER,
     SMTP_PASS: parsed.SMTP_PASS,
+    AI_PROXY_ENABLED: parsed.AI_PROXY_ENABLED ?? true,
+    OPENAI_OAUTH_CLIENT_ID: parsed.OPENAI_OAUTH_CLIENT_ID?.trim() || undefined,
+    OPENAI_OAUTH_AUTHORIZE_URL: parsed.OPENAI_OAUTH_AUTHORIZE_URL,
+    OPENAI_OAUTH_TOKEN_URL: parsed.OPENAI_OAUTH_TOKEN_URL,
+    OPENAI_OAUTH_SCOPES: parsed.OPENAI_OAUTH_SCOPES,
   };
 }
