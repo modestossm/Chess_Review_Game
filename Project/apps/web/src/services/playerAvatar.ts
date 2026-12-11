@@ -1,5 +1,59 @@
 const PLAYER_AVATAR_STORAGE_KEY = 'chess-review-player-avatar';
+const PLAYER_PROFILE_STORAGE_KEY = 'chess-review-player-profile';
 const AVATAR_SIZE_PX = 160;
+
+export interface PlayerProfile {
+  displayName: string;
+  bio: string;
+  country: string;
+  favoriteOpening: string;
+}
+
+export const DEFAULT_PLAYER_PROFILE: PlayerProfile = {
+  displayName: '',
+  bio: '',
+  country: '',
+  favoriteOpening: '',
+};
+
+export function loadPlayerProfile(): PlayerProfile {
+  if (typeof window === 'undefined') {
+    return { ...DEFAULT_PLAYER_PROFILE };
+  }
+  try {
+    const raw = window.localStorage.getItem(PLAYER_PROFILE_STORAGE_KEY);
+    if (!raw) {
+      return { ...DEFAULT_PLAYER_PROFILE };
+    }
+    const parsed = JSON.parse(raw) as Partial<PlayerProfile>;
+    return {
+      displayName: typeof parsed.displayName === 'string' ? parsed.displayName.slice(0, 60) : '',
+      bio: typeof parsed.bio === 'string' ? parsed.bio.slice(0, 160) : '',
+      country: typeof parsed.country === 'string' ? parsed.country.slice(0, 40) : '',
+      favoriteOpening:
+        typeof parsed.favoriteOpening === 'string' ? parsed.favoriteOpening.slice(0, 80) : '',
+    };
+  } catch {
+    return { ...DEFAULT_PLAYER_PROFILE };
+  }
+}
+
+export function savePlayerProfile(profile: PlayerProfile): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  try {
+    const sanitized: PlayerProfile = {
+      displayName: profile.displayName.trim().slice(0, 60),
+      bio: profile.bio.trim().slice(0, 160),
+      country: profile.country.trim().slice(0, 40),
+      favoriteOpening: profile.favoriteOpening.trim().slice(0, 80),
+    };
+    window.localStorage.setItem(PLAYER_PROFILE_STORAGE_KEY, JSON.stringify(sanitized));
+  } catch {
+    // Ignore storage quota or private browsing errors cleanly
+  }
+}
 
 export const DEFAULT_BOT_AVATAR_URL = '/avatars/bot-default.png';
 

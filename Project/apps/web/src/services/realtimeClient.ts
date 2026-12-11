@@ -49,6 +49,16 @@ export interface GuestSession {
   token: string;
 }
 
+export interface RatingHistoryItem {
+  id: string;
+  matchId: string;
+  category: string;
+  eloBefore: number;
+  eloAfter: number;
+  delta: number;
+  createdAt: string;
+}
+
 export interface UserRankingsResponse {
   ratings: Record<
     'bullet' | 'blitz' | 'rapid',
@@ -61,6 +71,18 @@ export interface UserRankingsResponse {
       draws: number;
     }
   >;
+  history: RatingHistoryItem[];
+}
+
+export interface LeaderboardEntry {
+  userId: string;
+  displayName: string;
+  category: 'bullet' | 'blitz' | 'rapid';
+  elo: number;
+  gamesPlayed: number;
+  wins: number;
+  losses: number;
+  draws: number;
 }
 
 export type ServerWsMessage =
@@ -79,6 +101,30 @@ export type ServerWsMessage =
   | { type: 'error'; code: string; message: string };
 
 const GUEST_SESSION_KEY = 'chess-review-guest-session';
+const ACTIVE_ONLINE_ROOM_KEY = 'chess-review-active-online-room';
+
+export function saveActiveOnlineRoomCode(roomCode: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!roomCode) {
+      window.sessionStorage.removeItem(ACTIVE_ONLINE_ROOM_KEY);
+    } else {
+      window.sessionStorage.setItem(ACTIVE_ONLINE_ROOM_KEY, roomCode.trim().toUpperCase());
+    }
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+export function loadActiveOnlineRoomCode(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const code = window.sessionStorage.getItem(ACTIVE_ONLINE_ROOM_KEY);
+    return code ? code.trim().toUpperCase() : null;
+  } catch {
+    return null;
+  }
+}
 
 export function loadSavedGuestSession(): GuestSession | null {
   if (typeof window === 'undefined') return null;
@@ -173,6 +219,25 @@ export async function getMyRankingsApi(): Promise<UserRankingsResponse> {
     throw new Error(`Failed to load rankings (${response.status})`);
   }
   return (await response.json()) as UserRankingsResponse;
+}
+
+export async function getLeaderboardApi(
+  category: 'bullet' | 'blitz' | 'rapid',
+  limit = 10,
+): Promise<{ category: 'bullet' | 'blitz' | 'rapid'; entries: LeaderboardEntry[] }> {
+  const response = await fetch(
+    `/api/ranking/leaderboard?category=${encodeURIComponent(category)}&limit=${limit}`,
+    {
+      credentials: 'include',
+    },
+  );
+  if (!response.ok) {
+    throw new Error(`Failed to load leaderboard (${response.status})`);
+  }
+  return (await response.json()) as {
+    category: 'bullet' | 'blitz' | 'rapid';
+    entries: LeaderboardEntry[];
+  };
 }
 
 export class RealtimeSocket {

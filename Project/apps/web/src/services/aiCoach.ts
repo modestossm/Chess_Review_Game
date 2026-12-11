@@ -8,9 +8,11 @@ export type AiProvider =
   | 'anthropic'
   | 'groq'
   | 'openrouter'
+  | 'openai_oauth'
   | 'custom';
 
 export type CoachTone = 'didactic' | 'casual';
+export type ReasoningEffort = 'auto' | 'low' | 'medium' | 'high';
 
 export interface AiCoachConfig {
   provider: AiProvider;
@@ -18,6 +20,22 @@ export interface AiCoachConfig {
   model: string;
   baseUrl: string;
   tone: CoachTone;
+  reasoningEffort?: ReasoningEffort;
+  useCorsProxy?: boolean;
+}
+
+export interface OpenAiOAuthCapabilities {
+  enabled: boolean;
+  clientId: string | null;
+  authorizeUrl: string;
+  tokenUrl: string;
+  scopes: string;
+}
+
+export interface AiCapabilities {
+  proxyEnabled: boolean;
+  allowedProxyProviders: Array<'openai' | 'gemini' | 'anthropic' | 'groq' | 'openrouter'>;
+  openaiOAuth: OpenAiOAuthCapabilities;
 }
 
 export const DEFAULT_MODELS: Record<AiProvider, string> = {
@@ -27,7 +45,32 @@ export const DEFAULT_MODELS: Record<AiProvider, string> = {
   anthropic: 'claude-3-5-haiku-latest',
   groq: 'llama-3.3-70b-versatile',
   openrouter: 'openai/gpt-4o-mini',
+  openai_oauth: 'gpt-4o-mini',
   custom: 'llama3.2',
+};
+
+export const CURATED_MODELS: Record<AiProvider, string[]> = {
+  none: [],
+  openai: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1', 'o4-mini'],
+  gemini: ['gemini-2.0-flash', 'gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-1.5-flash'],
+  anthropic: [
+    'claude-3-5-haiku-latest',
+    'claude-3-5-sonnet-latest',
+    'claude-3-7-sonnet-latest',
+  ],
+  groq: [
+    'llama-3.3-70b-versatile',
+    'llama-3.1-8b-instant',
+    'mixtral-8x7b-32768',
+  ],
+  openrouter: [
+    'openai/gpt-4o-mini',
+    'anthropic/claude-3.5-haiku',
+    'google/gemini-2.0-flash-001',
+    'meta-llama/llama-3.3-70b-instruct',
+  ],
+  openai_oauth: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'o4-mini'],
+  custom: ['llama3.2', 'llama3.1', 'qwen2.5', 'mistral'],
 };
 
 export const DEFAULT_BASE_URLS: Record<AiProvider, string> = {
@@ -37,11 +80,14 @@ export const DEFAULT_BASE_URLS: Record<AiProvider, string> = {
   anthropic: 'https://api.anthropic.com/v1',
   groq: 'https://api.groq.com/openai/v1',
   openrouter: 'https://openrouter.ai/api/v1',
+  openai_oauth: 'https://api.openai.com/v1',
   custom: 'http://localhost:11434/v1',
 };
 
 const AI_CONFIG_STORAGE_KEY = 'chess-review-ai-config';
 const PKCE_VERIFIER_SESSION_KEY = 'chess-review-openrouter-pkce-verifier';
+const OPENAI_PKCE_VERIFIER_KEY = 'chess-review-openai-pkce-verifier';
+const OPENAI_PKCE_STATE_KEY = 'chess-review-openai-pkce-state';
 
 export function getDefaultAiConfig(): AiCoachConfig {
   return {
@@ -50,6 +96,8 @@ export function getDefaultAiConfig(): AiCoachConfig {
     model: '',
     baseUrl: '',
     tone: 'didactic',
+    reasoningEffort: 'auto',
+    useCorsProxy: false,
   };
 }
 
@@ -64,12 +112,20 @@ export function loadAiConfig(): AiCoachConfig {
     }
     const parsed = JSON.parse(raw) as Partial<AiCoachConfig>;
     const provider: AiProvider = parsed.provider ?? 'none';
+    const effort: ReasoningEffort =
+      parsed.reasoningEffort === 'low' ||
+      parsed.reasoningEffort === 'medium' ||
+      parsed.reasoningEffort === 'high'
+        ? parsed.reasoningEffort
+        : 'auto';
     return {
       provider,
       apiKey: parsed.apiKey ?? '',
       model: parsed.model ?? DEFAULT_MODELS[provider],
       baseUrl: parsed.baseUrl ?? DEFAULT_BASE_URLS[provider],
       tone: parsed.tone === 'casual' ? 'casual' : 'didactic',
+      reasoningEffort: effort,
+      useCorsProxy: Boolean(parsed.useCorsProxy),
     };
   } catch {
     return getDefaultAiConfig();
@@ -179,6 +235,266 @@ export async function completeOpenRouterPkceCallback(code: string): Promise<AiCo
     apiKey: data.key,
     model: existing.provider === 'openrouter' && existing.model ? existing.model : DEFAULT_MODELS.openrouter,
     baseUrl: DEFAULT_BASE_URLS.openrouter,
+  };
+  saveAiConfig(next);
+  return next;
+}
+
+export async function fetchAiCapabilities(): Promise<AiCapabilities> {
+  const fallback: AiCapabilities = {
+    proxyEnabled: false,
+    allowedProxyProviders: ['openai', 'gemini', 'anthropic', 'groq', 'openrouter'],
+    openaiOAuth: {
+      enabled: false,
+      clientId: null,
+      authorizeUrl: 'https://auth.openai.com/oauth/authorize',
+      tokenUrl: 'https://auth.openai.com/oauth/token',
+      scopes: 'openid profile model.request',
+    },
+  };
+  try {
+    const res = await fetch('/api/ai/capabilities', { credentials: 'include' });
+    if (!res.ok) return fallback;
+    return (await res.json()) as AiCapabilities;
+  } catch {
+    return fallback;
+  }
+}
+
+/**
+ * Fetches available chat/generation models directly from the configured provider
+ * (or via the stateless CORS proxy if enabled).
+ */
+export async function fetchProviderModels(
+  params: {
+    provider: AiProvider;
+    apiKey: string;
+    baseUrl?: string;
+    useCorsProxy?: boolean;
+  },
+  signal?: AbortSignal,
+): Promise<string[]> {
+  const { provider, apiKey, useCorsProxy } = params;
+  if (provider === 'none') {
+    return [];
+  }
+  const key = apiKey.trim();
+  const baseUrl = (params.baseUrl?.trim() || DEFAULT_BASE_URLS[provider]).replace(/\/+$/, '');
+
+  if (provider !== 'custom' && !key) {
+    return CURATED_MODELS[provider];
+  }
+
+  if (useCorsProxy && provider !== 'custom') {
+    const proxyProvider = provider === 'openai_oauth' ? 'openai' : provider;
+    const res = await fetch('/api/ai/proxy/models', {
+      method: 'POST',
+      credentials: 'include',
+      signal,
+      headers: {
+        'Content-Type': 'application/json',
+        'x-provider-api-key': key,
+      },
+      body: JSON.stringify({ provider: proxyProvider }),
+    });
+    if (!res.ok) {
+      throw new Error(`Failed to fetch models via proxy (${res.status})`);
+    }
+    const data = (await res.json()) as { models?: string[] };
+    const list = (data.models ?? []).filter(Boolean);
+    return list.length > 0 ? list : CURATED_MODELS[provider];
+  }
+
+  if (provider === 'gemini') {
+    const res = await fetch(`${baseUrl}/models`, {
+      method: 'GET',
+      signal,
+      headers: { 'x-goog-api-key': key },
+    });
+    if (!res.ok) {
+      throw new Error(`Gemini models error (${res.status})`);
+    }
+    const data = (await res.json()) as {
+      models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+    };
+    const ids = (data.models ?? [])
+      .filter(
+        (m) =>
+          !m.supportedGenerationMethods ||
+          m.supportedGenerationMethods.includes('generateContent'),
+      )
+      .map((m) => (m.name ?? '').replace(/^models\//, '').trim())
+      .filter(
+        (id) =>
+          Boolean(id) &&
+          /^gemini/i.test(id) &&
+          !/(image|imagen|tts|audio|video|veo|embedding|aqa|robotics|computer-use|live)/i.test(id),
+      );
+    const unique = [...new Set(ids)].sort();
+    return unique.length > 0 ? unique : CURATED_MODELS.gemini;
+  }
+
+  if (provider === 'anthropic') {
+    const res = await fetch(`${baseUrl}/models`, {
+      method: 'GET',
+      signal,
+      headers: {
+        'x-api-key': key,
+        'anthropic-version': '2023-06-01',
+        'anthropic-dangerous-direct-browser-access': 'true',
+      },
+    });
+    if (!res.ok) {
+      throw new Error(`Anthropic models error (${res.status})`);
+    }
+    const data = (await res.json()) as { data?: Array<{ id?: string }> };
+    const unique = [...new Set((data.data ?? []).map((m) => (m.id ?? '').trim()).filter(Boolean))].sort();
+    return unique.length > 0 ? unique : CURATED_MODELS.anthropic;
+  }
+
+  const headers: Record<string, string> = {};
+  if (key) {
+    headers.Authorization = `Bearer ${key}`;
+  }
+  if (provider === 'openrouter') {
+    headers['HTTP-Referer'] =
+      typeof window !== 'undefined' ? window.location.origin : 'https://chess-review.local';
+    headers['X-Title'] = 'Chess Review Game';
+  }
+
+  const res = await fetch(`${baseUrl}/models`, {
+    method: 'GET',
+    signal,
+    headers,
+  });
+  if (!res.ok) {
+    throw new Error(`Models error (${res.status})`);
+  }
+  const data = (await res.json()) as { data?: Array<{ id?: string }> };
+  const unique = [
+    ...new Set(
+      (data.data ?? [])
+        .map((m) => (m.id ?? '').trim())
+        .filter(
+          (id) =>
+            Boolean(id) &&
+            !/^(dall-e|tts-|whisper-|text-embedding-|embedding-|omni-moderation|babbage|davinci)/i.test(
+              id,
+            ),
+        ),
+    ),
+  ].sort();
+  return unique.length > 0 ? unique : CURATED_MODELS[provider];
+}
+
+/**
+ * Initiates OpenAI OAuth (OIDC + PKCE) flow ("Sign in with ChatGPT") in the browser.
+ */
+export async function startOpenAiOAuthPkceLogin(
+  oauthConfig: OpenAiOAuthCapabilities,
+  callbackUrl?: string,
+): Promise<void> {
+  if (!oauthConfig.enabled || !oauthConfig.clientId) {
+    throw new Error('OpenAI OAuth client is not configured on the server.');
+  }
+  if (typeof window === 'undefined' || !window.crypto?.subtle) {
+    throw new Error('WebCrypto is required for OIDC PKCE login');
+  }
+  const verifierBytes = new Uint8Array(32);
+  window.crypto.getRandomValues(verifierBytes);
+  const verifier = base64UrlEncode(verifierBytes);
+  const digest = await window.crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(verifier),
+  );
+  const challenge = base64UrlEncode(new Uint8Array(digest));
+
+  const stateBytes = new Uint8Array(16);
+  window.crypto.getRandomValues(stateBytes);
+  const state = base64UrlEncode(stateBytes);
+
+  window.sessionStorage.setItem(OPENAI_PKCE_VERIFIER_KEY, verifier);
+  window.sessionStorage.setItem(OPENAI_PKCE_STATE_KEY, state);
+
+  const redirectUri = callbackUrl ?? `${window.location.origin}${window.location.pathname}`;
+  const authUrl = new URL(oauthConfig.authorizeUrl);
+  authUrl.searchParams.set('response_type', 'code');
+  authUrl.searchParams.set('client_id', oauthConfig.clientId);
+  authUrl.searchParams.set('redirect_uri', redirectUri);
+  authUrl.searchParams.set('scope', oauthConfig.scopes);
+  authUrl.searchParams.set('state', state);
+  authUrl.searchParams.set('code_challenge', challenge);
+  authUrl.searchParams.set('code_challenge_method', 'S256');
+  window.location.assign(authUrl.toString());
+}
+
+export function hasPendingOpenAiOAuthPkce(): boolean {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  return Boolean(
+    window.sessionStorage.getItem(OPENAI_PKCE_VERIFIER_KEY) &&
+      window.sessionStorage.getItem(OPENAI_PKCE_STATE_KEY),
+  );
+}
+
+/**
+ * Completes OpenAI OAuth (OIDC + PKCE) callback and stores the token locally on the client.
+ */
+export async function completeOpenAiOAuthCallback(
+  code: string,
+  state: string,
+  oauthConfig: OpenAiOAuthCapabilities,
+  callbackUrl?: string,
+): Promise<AiCoachConfig> {
+  if (typeof window === 'undefined') {
+    throw new Error('Browser environment required');
+  }
+  const verifier = window.sessionStorage.getItem(OPENAI_PKCE_VERIFIER_KEY);
+  const expectedState = window.sessionStorage.getItem(OPENAI_PKCE_STATE_KEY);
+  if (!verifier || !expectedState || state !== expectedState) {
+    throw new Error('Invalid or missing OpenAI OAuth PKCE state');
+  }
+  if (!oauthConfig.clientId) {
+    throw new Error('Missing OpenAI OAuth clientId');
+  }
+
+  const redirectUri = callbackUrl ?? `${window.location.origin}${window.location.pathname}`;
+  const body = new URLSearchParams({
+    grant_type: 'authorization_code',
+    client_id: oauthConfig.clientId,
+    code,
+    code_verifier: verifier,
+    redirect_uri: redirectUri,
+  });
+
+  const res = await fetch(oauthConfig.tokenUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString(),
+  });
+  if (!res.ok) {
+    throw new Error(`OpenAI OAuth token exchange failed (${res.status})`);
+  }
+
+  const data = (await res.json()) as { access_token?: string };
+  if (!data.access_token) {
+    throw new Error('OpenAI OAuth response missing access_token');
+  }
+
+  window.sessionStorage.removeItem(OPENAI_PKCE_VERIFIER_KEY);
+  window.sessionStorage.removeItem(OPENAI_PKCE_STATE_KEY);
+
+  const existing = loadAiConfig();
+  const next: AiCoachConfig = {
+    ...existing,
+    provider: 'openai_oauth',
+    apiKey: data.access_token,
+    model:
+      existing.provider === 'openai_oauth' && existing.model
+        ? existing.model
+        : DEFAULT_MODELS.openai_oauth,
+    baseUrl: DEFAULT_BASE_URLS.openai_oauth,
   };
   saveAiConfig(next);
   return next;
@@ -355,6 +671,68 @@ export function buildAiCoachPrompt(payload: AiExplainPayload): {
   };
 }
 
+function isOpenAiReasoningModel(model: string): boolean {
+  return /^(o1|o3|o4|gpt-5)/i.test(model);
+}
+
+function isGemini25ThinkingModel(model: string): boolean {
+  return /gemini-2\.5|thinking/i.test(model);
+}
+
+function isGeminiNextGenThinkingModel(model: string): boolean {
+  return /gemini-([3-9]|[1-9]\d)|neon|hydrogen/i.test(model);
+}
+
+function isAnthropicThinkingModel(model: string): boolean {
+  return /claude-(3-7|sonnet-4|opus-4|haiku-4|4)/i.test(model);
+}
+
+async function callViaStatelessProxy(params: {
+  provider: AiProvider;
+  apiKey: string;
+  model: string;
+  system: string;
+  user: string;
+  engineEval: string;
+  reasoningEffort: ReasoningEffort;
+  signal?: AbortSignal;
+}): Promise<AiExplanationResult> {
+  const proxyProvider = params.provider === 'openai_oauth' ? 'openai' : params.provider;
+  const res = await fetch('/api/ai/proxy/explain', {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-provider-api-key': params.apiKey.trim(),
+    },
+    signal: params.signal,
+    body: JSON.stringify({
+      provider: proxyProvider,
+      model: params.model,
+      system: params.system,
+      user: params.user,
+      temperature: 0.3,
+      maxTokens: 350,
+      reasoningEffort: params.reasoningEffort,
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`Stateless AI proxy error ${res.status}`);
+  }
+  const data = (await res.json()) as { text?: string };
+  const text = data.text?.trim();
+  if (!text) {
+    throw new Error('Empty AI proxy response');
+  }
+  return {
+    text,
+    model: params.model,
+    provider: params.provider,
+    engineEval: params.engineEval,
+    generatedByAi: true,
+  };
+}
+
 /**
  * Calls the user's configured client-side AI provider (OpenAI-compatible, Gemini, or Anthropic)
  * to explain an engine-evaluated move or answer a verified variation question.
@@ -370,99 +748,231 @@ export async function explainMoveWithAi(
 
   const model = config.model.trim() || DEFAULT_MODELS[config.provider];
   const baseUrl = (config.baseUrl.trim() || DEFAULT_BASE_URLS[config.provider]).replace(/\/+$/, '');
+  const effort: ReasoningEffort = config.reasoningEffort ?? 'auto';
   const { system, user, engineEval } = buildAiCoachPrompt(payload);
 
-  if (config.provider === 'gemini') {
-    const endpoint = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(config.apiKey.trim())}`;
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+  // Optional stateless server CORS proxy (key passed strictly via header, never stored or logged)
+  if (config.useCorsProxy && config.provider !== 'custom' && config.provider !== 'none') {
+    return callViaStatelessProxy({
+      provider: config.provider,
+      apiKey: config.apiKey,
+      model,
+      system,
+      user,
+      engineEval,
+      reasoningEffort: effort,
       signal,
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: system }] },
-        contents: [{ role: 'user', parts: [{ text: user }] }],
-        generationConfig: { temperature: 0.3, maxOutputTokens: 220 },
-      }),
     });
-    if (!res.ok) {
-      throw new Error(`Gemini error ${res.status}`);
+  }
+
+  const tryDirectThenProxyOnCors = async (directFn: () => Promise<AiExplanationResult>) => {
+    try {
+      return await directFn();
+    } catch (err) {
+      if (
+        err instanceof TypeError &&
+        config.provider !== 'custom' &&
+        config.provider !== 'none' &&
+        config.apiKey.trim()
+      ) {
+        // Browser CORS or network restriction on direct provider endpoint: try stateless proxy if available
+        return callViaStatelessProxy({
+          provider: config.provider,
+          apiKey: config.apiKey,
+          model,
+          system,
+          user,
+          engineEval,
+          reasoningEffort: effort,
+          signal,
+        });
+      }
+      throw err;
     }
-    const data = (await res.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-    };
-    const text = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-    if (!text) {
-      throw new Error('Empty Gemini response');
-    }
-    return { text, model, provider: config.provider, engineEval, generatedByAi: true };
+  };
+
+  if (config.provider === 'gemini') {
+    return tryDirectThenProxyOnCors(async () => {
+      const endpoint = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(config.apiKey.trim())}`;
+      const baseGenerationConfig: Record<string, unknown> = {
+        temperature: 0.3,
+        // Keep generous maxOutputTokens across all Gemini models so internal thinking never triggers MAX_TOKENS.
+        maxOutputTokens: 8192,
+      };
+
+      const generationConfigWithThinking: Record<string, unknown> = { ...baseGenerationConfig };
+      let hasThinkingConfig = false;
+      if (effort !== 'auto') {
+        if (isGemini25ThinkingModel(model)) {
+          const budgetMap: Record<Exclude<ReasoningEffort, 'auto'>, number> = {
+            low: 256,
+            medium: 1024,
+            high: 2048,
+          };
+          generationConfigWithThinking.thinkingConfig = { thinkingBudget: budgetMap[effort] };
+          hasThinkingConfig = true;
+        } else if (isGeminiNextGenThinkingModel(model)) {
+          generationConfigWithThinking.thinkingConfig = {
+            thinkingLevel: effort.toUpperCase(),
+          };
+          hasThinkingConfig = true;
+        }
+      }
+
+      const sendGemini = (genConfig: Record<string, unknown>) =>
+        fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal,
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: system }] },
+            contents: [{ role: 'user', parts: [{ text: user }] }],
+            generationConfig: genConfig,
+          }),
+        });
+
+      let res = await sendGemini(generationConfigWithThinking);
+      if (res.status === 400 && hasThinkingConfig) {
+        // Fallback cleanly if a specific Gemini variant rejects thinkingConfig
+        res = await sendGemini(baseGenerationConfig);
+      }
+
+      if (!res.ok) {
+        let errDetail = `Gemini error ${res.status}`;
+        try {
+          const errJson = (await res.json()) as { error?: { message?: string } };
+          if (errJson?.error?.message) {
+            errDetail = `Gemini ${res.status}: ${errJson.error.message.slice(0, 140)}`;
+          }
+        } catch {
+          // ignore non-JSON body
+        }
+        throw new Error(errDetail);
+      }
+      const data = (await res.json()) as {
+        candidates?: Array<{
+          finishReason?: string;
+          content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+        }>;
+        promptFeedback?: { blockReason?: string };
+      };
+      const candidate = data.candidates?.[0];
+      const parts = candidate?.content?.parts ?? [];
+      const text =
+        parts
+          .filter((p) => !p.thought && typeof p.text === 'string')
+          .map((p) => p.text)
+          .join('')
+          .trim() || parts.find((p) => typeof p.text === 'string' && p.text.trim())?.text?.trim();
+      if (!text) {
+        const reason = candidate?.finishReason ?? data.promptFeedback?.blockReason ?? 'NO_TEXT';
+        throw new Error(`Empty Gemini response (${reason})`);
+      }
+      return { text, model, provider: config.provider, engineEval, generatedByAi: true };
+    });
   }
 
   if (config.provider === 'anthropic') {
-    const res = await fetch(`${baseUrl}/messages`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': config.apiKey.trim(),
-        'anthropic-version': '2023-06-01',
-        'anthropic-dangerous-direct-browser-access': 'true',
-      },
-      signal,
-      body: JSON.stringify({
+    return tryDirectThenProxyOnCors(async () => {
+      const useThinking = effort !== 'auto' && isAnthropicThinkingModel(model);
+      const budgetMap: Record<Exclude<ReasoningEffort, 'auto'>, number> = {
+        low: 1024,
+        medium: 2048,
+        high: 4096,
+      };
+      const anthropicBody: Record<string, unknown> = {
         model,
-        max_tokens: 220,
+        max_tokens: useThinking
+          ? budgetMap[effort as Exclude<ReasoningEffort, 'auto'>] + 400
+          : 350,
         system,
         messages: [{ role: 'user', content: user }],
-      }),
+      };
+      if (useThinking) {
+        anthropicBody.thinking = {
+          type: 'enabled',
+          budget_tokens: budgetMap[effort as Exclude<ReasoningEffort, 'auto'>],
+        };
+      }
+
+      const res = await fetch(`${baseUrl}/messages`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': config.apiKey.trim(),
+          'anthropic-version': '2023-06-01',
+          'anthropic-dangerous-direct-browser-access': 'true',
+        },
+        signal,
+        body: JSON.stringify(anthropicBody),
+      });
+      if (!res.ok) {
+        throw new Error(`Anthropic error ${res.status}`);
+      }
+      const data = (await res.json()) as {
+        content?: Array<{ type?: string; text?: string }>;
+      };
+      const text = data.content?.find((c) => c.type === 'text')?.text?.trim();
+      if (!text) {
+        throw new Error('Empty Anthropic response');
+      }
+      return { text, model, provider: config.provider, engineEval, generatedByAi: true };
     });
-    if (!res.ok) {
-      throw new Error(`Anthropic error ${res.status}`);
-    }
-    const data = (await res.json()) as {
-      content?: Array<{ type?: string; text?: string }>;
+  }
+
+  // OpenAI, Groq, OpenRouter, OpenAI OAuth, or custom OpenAI-compatible (Ollama / LM Studio)
+  return tryDirectThenProxyOnCors(async () => {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
     };
-    const text = data.content?.find((c) => c.type === 'text')?.text?.trim();
-    if (!text) {
-      throw new Error('Empty Anthropic response');
+    if (config.apiKey.trim()) {
+      headers.Authorization = `Bearer ${config.apiKey.trim()}`;
     }
-    return { text, model, provider: config.provider, engineEval, generatedByAi: true };
-  }
+    if (config.provider === 'openrouter') {
+      headers['HTTP-Referer'] =
+        typeof window !== 'undefined' ? window.location.origin : 'https://chess-review.local';
+      headers['X-Title'] = 'Chess Review Game';
+    }
 
-  // OpenAI, Groq, OpenRouter, or custom OpenAI-compatible (Ollama / LM Studio)
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-  };
-  if (config.apiKey.trim()) {
-    headers.Authorization = `Bearer ${config.apiKey.trim()}`;
-  }
-  if (config.provider === 'openrouter') {
-    headers['HTTP-Referer'] = typeof window !== 'undefined' ? window.location.origin : 'https://chess-review.local';
-    headers['X-Title'] = 'Chess Review Game';
-  }
-
-  const res = await fetch(`${baseUrl}/chat/completions`, {
-    method: 'POST',
-    headers,
-    signal,
-    body: JSON.stringify({
+    const reasoningModel = isOpenAiReasoningModel(model);
+    const requestPayload: Record<string, unknown> = {
       model,
-      temperature: 0.3,
-      max_tokens: 220,
       messages: [
         { role: 'system', content: system },
         { role: 'user', content: user },
       ],
-    }),
-  });
-  if (!res.ok) {
-    throw new Error(`OpenAI-compatible error ${res.status}`);
-  }
-  const data = (await res.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
-  };
-  const text = data.choices?.[0]?.message?.content?.trim();
-  if (!text) {
-    throw new Error('Empty AI response');
-  }
+    };
 
-  return { text, model, provider: config.provider, engineEval, generatedByAi: true };
+    if (reasoningModel) {
+      requestPayload.max_completion_tokens = 900;
+      if (effort !== 'auto') {
+        requestPayload.reasoning_effort = effort;
+      }
+    } else {
+      requestPayload.temperature = 0.3;
+      requestPayload.max_tokens = 350;
+      if (config.provider === 'openrouter' && effort !== 'auto') {
+        requestPayload.reasoning = { effort };
+      }
+    }
+
+    const res = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers,
+      signal,
+      body: JSON.stringify(requestPayload),
+    });
+    if (!res.ok) {
+      throw new Error(`OpenAI-compatible error ${res.status}`);
+    }
+    const data = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const text = data.choices?.[0]?.message?.content?.trim();
+    if (!text) {
+      throw new Error('Empty AI response');
+    }
+
+    return { text, model, provider: config.provider, engineEval, generatedByAi: true };
+  });
 }

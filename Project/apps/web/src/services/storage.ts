@@ -2,13 +2,13 @@ import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { Color, GameOverState, MoveRecord } from '@chess/chess-core';
 import type { BasicGameReview } from '@chess/review-core';
 
-export type StoredGameMode = 'bot' | 'pass-and-play' | 'imported';
+export type StoredGameMode = 'bot' | 'pass-and-play' | 'imported' | 'online';
 
 export interface StoredGame {
   id: string;
   createdAt: string;
   mode: StoredGameMode;
-  source?: 'local' | 'lichess' | 'chesscom';
+  source?: 'local' | 'lichess' | 'chesscom' | 'online';
   whiteName: string;
   blackName: string;
   humanColor?: Color;

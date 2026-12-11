@@ -34,14 +34,14 @@ function toCreatePayload(game: StoredGame): CreateRemoteGameInput {
 }
 
 function normalizeStoredMode(mode: string): StoredGameMode {
-  if (mode === 'bot' || mode === 'pass-and-play' || mode === 'imported') {
+  if (mode === 'bot' || mode === 'pass-and-play' || mode === 'imported' || mode === 'online') {
     return mode;
   }
   return 'imported';
 }
 
 function normalizeStoredSource(source: string): StoredGame['source'] {
-  if (source === 'lichess' || source === 'chesscom' || source === 'local') {
+  if (source === 'lichess' || source === 'chesscom' || source === 'local' || source === 'online') {
     return source;
   }
   return 'local';
