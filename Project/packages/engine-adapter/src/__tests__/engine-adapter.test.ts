@@ -104,13 +104,17 @@ describe('botProfiles and sampling', () => {
     ];
 
     const bot800 = getBotProfileById('bot-800');
-    // Blunder roll (0.05 < blunderChance 0.13) picks a severe blunder while avoiding self-mate
-    const blunderPick = selectBotMoveFromLines(candidates, 'w', bot800, () => 0.05);
-    expect(['g2g4', 'h2h4']).toContain(blunderPick);
+    // Blunder roll (0.01 < blunderChance 0.035) picks a realistic blunder while avoiding self-mate and >420cp hangs
+    const blunderPick = selectBotMoveFromLines(candidates, 'w', bot800, () => 0.01);
+    expect(blunderPick).toBe('g2g4');
 
-    // Mistake roll (0.20 in [0.13, 0.39)) picks from the 60-240 cp mistake band
-    const mistakePick = selectBotMoveFromLines(candidates, 'w', bot800, () => 0.2);
+    // Mistake roll (0.06 in [0.035, 0.135)) picks from the 60-220 cp mistake band
+    const mistakePick = selectBotMoveFromLines(candidates, 'w', bot800, () => 0.06);
     expect(['c2c4', 'b1c3']).toContain(mistakePick);
+
+    // Normal roll (0.50 >= 0.135) plays a solid move and does not hang >120cp
+    const normalPick = selectBotMoveFromLines(candidates, 'w', bot800, () => 0.5);
+    expect(['e2e4', 'd2d4', 'g1f3', 'c2c4']).toContain(normalPick);
 
     // Deterministic seeded LCG Monte Carlo comparison across Elo presets
     const cpLossByMove = new Map<string, number>([

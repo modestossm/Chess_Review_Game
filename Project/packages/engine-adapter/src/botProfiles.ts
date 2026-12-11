@@ -13,11 +13,11 @@ export const BOT_PROFILES: BotProfile[] = [
     strategy: 'multipv-sample',
     depth: 1,
     movetimeMs: 150,
-    multiPv: 20,
-    temperatureCp: 850,
+    multiPv: 16,
+    temperatureCp: 650,
     mistakeChance: 0.25,
-    blunderChance: 0.5,
-    mateSpotChance: 0.2,
+    blunderChance: 0.35,
+    mateSpotChance: 0.25,
   },
   {
     id: 'bot-200',
@@ -26,76 +26,76 @@ export const BOT_PROFILES: BotProfile[] = [
     strategy: 'multipv-sample',
     depth: 1,
     movetimeMs: 150,
-    multiPv: 18,
-    temperatureCp: 600,
-    mistakeChance: 0.28,
-    blunderChance: 0.4,
-    mateSpotChance: 0.35,
+    multiPv: 14,
+    temperatureCp: 450,
+    mistakeChance: 0.24,
+    blunderChance: 0.25,
+    mateSpotChance: 0.4,
   },
   {
     id: 'bot-400',
     elo: 400,
     tierKey: 'beginner',
     strategy: 'multipv-sample',
-    depth: 1,
-    movetimeMs: 160,
-    multiPv: 16,
-    temperatureCp: 400,
-    mistakeChance: 0.3,
-    blunderChance: 0.28,
-    mateSpotChance: 0.5,
+    depth: 2,
+    movetimeMs: 170,
+    multiPv: 11,
+    temperatureCp: 240,
+    mistakeChance: 0.2,
+    blunderChance: 0.14,
+    mateSpotChance: 0.58,
   },
   {
     id: 'bot-600',
     elo: 600,
     tierKey: 'beginner',
     strategy: 'multipv-sample',
-    depth: 1,
-    movetimeMs: 180,
-    multiPv: 14,
-    temperatureCp: 280,
-    mistakeChance: 0.28,
-    blunderChance: 0.2,
-    mateSpotChance: 0.62,
+    depth: 3,
+    movetimeMs: 190,
+    multiPv: 8,
+    temperatureCp: 120,
+    mistakeChance: 0.15,
+    blunderChance: 0.075,
+    mateSpotChance: 0.74,
   },
   {
     id: 'bot-800',
     elo: 800,
     tierKey: 'beginner',
     strategy: 'multipv-sample',
-    depth: 2,
-    movetimeMs: 200,
-    multiPv: 12,
-    temperatureCp: 210,
-    mistakeChance: 0.26,
-    blunderChance: 0.13,
-    mateSpotChance: 0.72,
+    depth: 4,
+    movetimeMs: 220,
+    multiPv: 6,
+    temperatureCp: 55,
+    mistakeChance: 0.1,
+    blunderChance: 0.035,
+    mateSpotChance: 0.88,
   },
   {
     id: 'bot-1000',
     elo: 1000,
     tierKey: 'casual',
     strategy: 'multipv-sample',
-    depth: 2,
-    movetimeMs: 220,
-    multiPv: 10,
-    temperatureCp: 150,
-    mistakeChance: 0.22,
-    blunderChance: 0.07,
-    mateSpotChance: 0.82,
+    depth: 5,
+    movetimeMs: 240,
+    multiPv: 5,
+    temperatureCp: 35,
+    mistakeChance: 0.065,
+    blunderChance: 0.015,
+    mateSpotChance: 0.94,
   },
   {
     id: 'bot-1200',
     elo: 1200,
     tierKey: 'casual',
     strategy: 'multipv-sample',
-    depth: 3,
-    movetimeMs: 240,
-    multiPv: 8,
-    temperatureCp: 100,
-    mistakeChance: 0.16,
-    blunderChance: 0.03,
-    mateSpotChance: 0.9,
+    depth: 6,
+    movetimeMs: 260,
+    multiPv: 4,
+    temperatureCp: 22,
+    mistakeChance: 0.035,
+    blunderChance: 0.005,
+    mateSpotChance: 0.98,
   },
   {
     id: 'bot-1400',
@@ -262,19 +262,47 @@ export function selectBotMoveFromLines(
     return candidates[0]!.line.bestMove;
   }
 
-  const temp = Math.max(25, profile.temperatureCp ?? 120);
+  const temp = Math.max(15, profile.temperatureCp ?? 60);
   const blunderChance = profile.blunderChance ?? 0;
   const mistakeChance = profile.mistakeChance ?? 0;
+  const maxBlunderLoss =
+    profile.elo >= 1200
+      ? 260
+      : profile.elo >= 1000
+        ? 320
+        : profile.elo >= 800
+          ? 420
+          : profile.elo >= 600
+            ? 550
+            : Number.POSITIVE_INFINITY;
+  const maxNormalLoss =
+    profile.elo >= 1200
+      ? 55
+      : profile.elo >= 1000
+        ? 80
+        : profile.elo >= 800
+          ? 120
+          : profile.elo >= 600
+            ? 180
+            : Number.POSITIVE_INFINITY;
+
   const roll = rng();
 
   if (roll < blunderChance) {
     const severePool = withoutSelfMateIfPossible(
-      candidates.filter((c) => c.loss >= 200),
+      candidates.filter((c) => c.loss >= 180 && c.loss <= maxBlunderLoss),
       profile.elo,
     );
-    const moderatePool =
+    const fallbackSevere =
       severePool.length > 0
         ? severePool
+        : withoutSelfMateIfPossible(
+            candidates.filter((c) => c.loss >= 180),
+            profile.elo,
+          );
+    const moderatePool =
+      fallbackSevere.length > 0
+        ? fallbackSevere
         : withoutSelfMateIfPossible(
             candidates.filter((c) => c.loss >= 60),
             profile.elo,
@@ -283,29 +311,35 @@ export function selectBotMoveFromLines(
       moderatePool.length > 0
         ? moderatePool
         : candidates.slice(Math.max(1, Math.floor(candidates.length / 2)));
-    return pickUniformLine(blunderPool, rng);
+    return profile.elo >= 600
+      ? pickWeightedLine(blunderPool, Math.max(80, temp * 1.5), rng)
+      : pickUniformLine(blunderPool, rng);
   }
 
   if (roll < blunderChance + mistakeChance) {
     const primaryMistakes = withoutSelfMateIfPossible(
-      candidates.filter((c) => c.loss >= 60 && c.loss <= 240),
+      candidates.filter((c) => c.loss >= 60 && c.loss <= 220),
       profile.elo,
     );
     if (primaryMistakes.length > 0) {
-      return pickUniformLine(primaryMistakes, rng);
+      return pickWeightedLine(primaryMistakes, Math.max(60, temp), rng);
     }
 
     const widenedMistakes = withoutSelfMateIfPossible(
-      candidates.filter((c) => c.loss >= 35 && c.loss < 350),
+      candidates.filter((c) => c.loss >= 35 && c.loss < 320),
       profile.elo,
     );
     if (widenedMistakes.length > 0) {
-      return pickUniformLine(widenedMistakes, rng);
+      return pickWeightedLine(widenedMistakes, Math.max(60, temp), rng);
     }
 
     const nonBest = candidates.slice(1);
     return pickWeightedLine(nonBest.length > 0 ? nonBest : candidates, temp, rng);
   }
 
-  return pickWeightedLine(candidates, temp, rng);
+  const normalPool = withoutSelfMateIfPossible(
+    candidates.filter((c) => c.loss <= maxNormalLoss),
+    profile.elo,
+  );
+  return pickWeightedLine(normalPool.length > 0 ? normalPool : candidates, temp, rng);
 }
