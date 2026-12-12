@@ -9,18 +9,18 @@ interface PieceStyleContextValue {
 }
 
 const STORAGE_KEY = 'chess-review-piece-style';
-const PIECE_STYLE_ORDER: readonly PieceStyle[] = ['classic', 'sculpted', 'modern'];
+const PIECE_STYLE_ORDER: readonly PieceStyle[] = ['modern', 'classic', 'sculpted'];
 const PieceStyleContext = createContext<PieceStyleContextValue | null>(null);
 
 function readInitialPieceStyle(): PieceStyle {
   if (typeof window === 'undefined') {
-    return 'classic';
+    return 'modern';
   }
   const saved = window.localStorage.getItem(STORAGE_KEY);
-  if (saved === 'sculpted' || saved === 'modern') {
+  if (saved === 'classic' || saved === 'sculpted' || saved === 'modern') {
     return saved;
   }
-  return 'classic';
+  return 'modern';
 }
 
 export function PieceStyleProvider({ children }: { children: ReactNode }) {
@@ -37,7 +37,7 @@ export function PieceStyleProvider({ children }: { children: ReactNode }) {
   const togglePieceStyle = () => {
     setPieceStyleState((prev) => {
       const idx = PIECE_STYLE_ORDER.indexOf(prev);
-      return PIECE_STYLE_ORDER[(idx + 1) % PIECE_STYLE_ORDER.length] ?? 'classic';
+      return PIECE_STYLE_ORDER[(idx + 1) % PIECE_STYLE_ORDER.length] ?? 'modern';
     });
   };
 
@@ -60,5 +60,5 @@ export function usePieceStyle(): PieceStyleContextValue {
 // eslint-disable-next-line react-refresh/only-export-components
 export function usePieceStyleOptional(): PieceStyle {
   const ctx = useContext(PieceStyleContext);
-  return ctx?.pieceStyle ?? 'classic';
+  return ctx?.pieceStyle ?? 'modern';
 }

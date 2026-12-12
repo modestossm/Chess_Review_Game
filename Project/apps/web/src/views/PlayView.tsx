@@ -812,7 +812,8 @@ export function PlayView({ initialFen, onConsumeInitialFen, onOpenReview }: Play
                   : 'border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800'
               }`}
             >
-              {t.play.passAndPlay}
+              <span className="sm:hidden">{t.play.passAndPlayShort}</span>
+              <span className="hidden sm:inline">{t.play.passAndPlay}</span>
             </button>
           </div>
 
@@ -885,7 +886,7 @@ export function PlayView({ initialFen, onConsumeInitialFen, onOpenReview }: Play
               {t.pieceStyle.label}
             </span>
             <div className="grid grid-cols-3 gap-1.5 flex-1">
-              {(['classic', 'sculpted', 'modern'] as const).map((styleOption) => (
+              {(['modern', 'classic', 'sculpted'] as const).map((styleOption) => (
                 <button
                   key={styleOption}
                   type="button"

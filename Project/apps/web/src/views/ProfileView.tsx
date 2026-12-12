@@ -146,7 +146,7 @@ export function ProfileView({ onOpenAccountModal }: ProfileViewProps) {
     setSaving(false);
   };
 
-  const pieceStyles: PieceStyle[] = ['classic', 'sculpted', 'modern'];
+  const pieceStyles: PieceStyle[] = ['modern', 'classic', 'sculpted'];
 
   return (
     <div data-testid="profile-view" className="h-full min-h-0 overflow-y-auto py-3 px-1 sm:px-2">

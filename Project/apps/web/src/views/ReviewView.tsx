@@ -31,6 +31,7 @@ import {
   RefreshCw,
   RotateCcw,
   Send,
+  Settings,
   Share2,
   Sparkles,
   X,
@@ -146,6 +147,7 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
   const [flipped, setFlipped] = useState<boolean>(game.humanColor === 'b');
   const [movesModalOpen, setMovesModalOpen] = useState<boolean>(false);
   const [statsModalOpen, setStatsModalOpen] = useState<boolean>(false);
+  const [analysisSettingsOpen, setAnalysisSettingsOpen] = useState<boolean>(false);
   const [categoryFilter, setCategoryFilter] = useState<ReviewCategoryFilter | null>(null);
   const [isDesktopReview, setIsDesktopReview] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)').matches : true,
@@ -1256,128 +1258,113 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
         className="w-full flex-1 min-h-0 overflow-hidden lg:overflow-visible lg:flex-none lg:relative lg:h-full"
       >
         <div className="h-full min-h-0 flex flex-col gap-1 lg:[@media(min-height:780px)]:gap-1.5 lg:absolute lg:inset-0 overflow-hidden">
-        {/* Compact toolbar inside right panel */}
+        {/* Single-row compact toolbar inside right panel */}
         <div
           data-testid="review-toolbar"
-          className="shrink-0 flex flex-col lg:flex-row lg:items-center gap-1.5 rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-1.5 lg:px-2.5 lg:py-1"
+          className="shrink-0 flex items-center justify-between gap-1.5 rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] px-2 py-1 lg:px-2.5"
         >
-          {readOnlyShared ? (
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-semibold shrink-0">
-              <Share2 className="w-3.5 h-3.5" />
-              {t.review.sharedReadOnlyBadge}
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 lg:flex lg:items-center gap-1.5 lg:shrink-0">
-              <select
-                data-testid="review-depth-select"
-                value={depthPreset}
-                disabled={analyzing}
-                onChange={(e) => setDepthPreset(e.target.value as ReviewDepthPreset)}
-                className="h-7 lg:h-auto w-full lg:w-auto min-w-0 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 px-2 py-0.5 lg:py-1 text-xs"
-              >
-                <option value="fast">{t.review.depthPresets.fast}</option>
-                <option value="standard">{t.review.depthPresets.standard}</option>
-                <option value="deep">{t.review.depthPresets.deep}</option>
-              </select>
+          <div className="flex items-center gap-1.5 min-w-0 overflow-hidden">
+            {readOnlyShared && (
+              <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold shrink-0">
+                <Share2 className="w-3 h-3" />
+                <span className="hidden sm:inline">{t.review.sharedReadOnlyBadge}</span>
+              </div>
+            )}
+            <button
+              type="button"
+              data-testid="open-moves-modal-btn"
+              onClick={() => setMovesModalOpen(true)}
+              title={t.review.movesModalTitle}
+              className="h-7 lg:h-auto inline-flex items-center gap-1 px-2 py-0.5 lg:py-1 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-[11px] sm:text-xs font-medium whitespace-nowrap min-w-0 cursor-pointer"
+            >
+              <ListOrdered className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                {t.review.movesModalBtn} ({game.moves.length})
+              </span>
+            </button>
+            {!isDesktopReview && review && !analyzing && (
               <button
                 type="button"
-                disabled={analyzing}
-                onClick={() => startAnalysis(depthPreset)}
-                className="h-7 lg:h-auto inline-flex items-center justify-center gap-1 px-2 lg:px-2.5 py-0.5 lg:py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                {t.review.reanalyze}
-              </button>
-            </div>
-          )}
-
-          <div className="flex items-center justify-between gap-1.5 min-w-0 lg:flex-1">
-            <div className="flex items-center gap-1.5 min-w-0 overflow-hidden">
-              <button
-                type="button"
-                data-testid="open-moves-modal-btn"
-                onClick={() => setMovesModalOpen(true)}
-                title={t.review.movesModalTitle}
-                className="h-7 lg:h-auto inline-flex items-center gap-1 px-2 py-0.5 lg:py-1 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-[11px] sm:text-xs font-medium whitespace-nowrap min-w-0 cursor-pointer"
-              >
-                <ListOrdered className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">
-                  {t.review.movesModalBtn} ({game.moves.length})
-                </span>
-              </button>
-              {!isDesktopReview && review && !analyzing && (
-                <button
-                  type="button"
-                  data-testid="open-stats-modal-btn"
-                  onClick={() => setStatsModalOpen(true)}
-                  title={t.review.statsTitle}
-                  className={`h-7 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] sm:text-xs font-medium whitespace-nowrap min-w-0 cursor-pointer ${
-                    categoryFilter
-                      ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                      : 'border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800'
-                  }`}
-                >
-                  <BarChart3 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                  <span className="truncate">{t.review.statsBtn}</span>
-                  {categoryFilter && (
-                    <span
-                      data-testid="mobile-filter-indicator"
-                      style={{ backgroundColor: CATEGORY_VISUALS[categoryFilter.category].hex }}
-                      className="w-2 h-2 rounded-full shrink-0"
-                    />
-                  )}
-                </button>
-              )}
-            </div>
-
-            <div className="flex items-center gap-1 shrink-0">
-              {!readOnlyShared && user && (
-                <button
-                  type="button"
-                  data-testid="share-review-btn"
-                  disabled={!review || shareBusy}
-                  onClick={() => void handleShareReview()}
-                  title={t.review.shareBtn}
-                  className="h-7 lg:h-auto inline-flex items-center gap-1 px-2 py-0.5 lg:py-1 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-40 text-xs font-medium cursor-pointer"
-                >
-                  <Share2 className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">
-                    {shareCopied ? t.review.sharedCopied : t.review.shareBtn}
-                  </span>
-                </button>
-              )}
-              <button
-                type="button"
-                data-testid="export-annotated-pgn-btn"
-                disabled={!review}
-                onClick={handleExportAnnotatedPgn}
-                title={t.review.exportAnnotatedPgn}
-                className="h-7 w-7 lg:h-auto lg:w-auto inline-flex items-center justify-center lg:p-1.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-40 cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                data-testid="ai-settings-btn"
-                onClick={() => setAiModalOpen(true)}
-                title={t.review.aiSettings}
-                className={`h-7 w-7 lg:h-auto lg:w-auto inline-flex items-center justify-center lg:p-1.5 rounded-lg border cursor-pointer ${
-                  isAiConfigured(aiConfig)
-                    ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                data-testid="open-stats-modal-btn"
+                onClick={() => setStatsModalOpen(true)}
+                title={t.review.statsTitle}
+                className={`h-7 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] sm:text-xs font-medium whitespace-nowrap min-w-0 cursor-pointer ${
+                  categoryFilter
+                    ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
                     : 'border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800'
                 }`}
               >
-                <Bot className="w-3.5 h-3.5" />
+                <BarChart3 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                <span className="truncate">{t.review.statsBtn}</span>
+                {categoryFilter && (
+                  <span
+                    data-testid="mobile-filter-indicator"
+                    style={{ backgroundColor: CATEGORY_VISUALS[categoryFilter.category].hex }}
+                    className="w-2 h-2 rounded-full shrink-0"
+                  />
+                )}
               </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            {!readOnlyShared && user && (
               <button
                 type="button"
-                onClick={() => setFlipped((f) => !f)}
-                title={t.play.flipBoard}
+                data-testid="share-review-btn"
+                disabled={!review || shareBusy}
+                onClick={() => void handleShareReview()}
+                title={t.review.shareBtn}
+                className="h-7 w-7 lg:h-auto lg:w-auto inline-flex items-center justify-center lg:gap-1 lg:px-2 lg:py-1 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-40 text-xs font-medium cursor-pointer"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                <span className="hidden lg:inline">
+                  {shareCopied ? t.review.sharedCopied : t.review.shareBtn}
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="export-annotated-pgn-btn"
+              disabled={!review}
+              onClick={handleExportAnnotatedPgn}
+              title={t.review.exportAnnotatedPgn}
+              className="h-7 w-7 lg:h-auto lg:w-auto inline-flex items-center justify-center lg:p-1.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-40 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              data-testid="ai-settings-btn"
+              onClick={() => setAiModalOpen(true)}
+              title={t.review.aiSettings}
+              className={`h-7 w-7 lg:h-auto lg:w-auto inline-flex items-center justify-center lg:p-1.5 rounded-lg border cursor-pointer ${
+                isAiConfigured(aiConfig)
+                  ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                  : 'border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800'
+              }`}
+            >
+              <Bot className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setFlipped((f) => !f)}
+              title={t.play.flipBoard}
+              className="h-7 w-7 lg:h-auto lg:w-auto inline-flex items-center justify-center lg:p-1.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+            </button>
+            {!readOnlyShared && (
+              <button
+                type="button"
+                data-testid="review-settings-btn"
+                onClick={() => setAnalysisSettingsOpen(true)}
+                title={t.review.analysisSettingsTitle}
                 className="h-7 w-7 lg:h-auto lg:w-auto inline-flex items-center justify-center lg:p-1.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer"
               >
-                <RefreshCw className="w-3.5 h-3.5" />
+                <Settings className="w-3.5 h-3.5" />
               </button>
-            </div>
+            )}
           </div>
         </div>
 
@@ -1822,6 +1809,73 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
               activeFilter={categoryFilter}
               onSelectFilter={handleSelectCategoryFilter}
             />
+          </div>
+        </div>
+      )}
+
+      {/* Analysis Settings Modal (depth preset + re-analyze) */}
+      {analysisSettingsOpen && !readOnlyShared && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-3"
+          onClick={() => setAnalysisSettingsOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            data-testid="review-settings-modal"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#1f1d1a] p-4 shadow-2xl space-y-3.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold flex items-center gap-1.5">
+                <Settings className="w-4 h-4 text-emerald-500" />
+                {t.review.analysisSettingsTitle}
+              </h2>
+              <button
+                type="button"
+                data-testid="close-review-settings-btn"
+                aria-label={t.review.closeMovesModal}
+                onClick={() => setAnalysisSettingsOpen(false)}
+                className="p-1.5 rounded-lg text-stone-500 hover:bg-stone-200 dark:hover:bg-stone-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="review-depth-select"
+                className="block text-xs font-medium text-stone-600 dark:text-stone-400"
+              >
+                {t.review.depthLabel}
+              </label>
+              <select
+                id="review-depth-select"
+                data-testid="review-depth-select"
+                value={depthPreset}
+                disabled={analyzing}
+                onChange={(e) => setDepthPreset(e.target.value as ReviewDepthPreset)}
+                className="w-full rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 px-3 py-2 text-sm"
+              >
+                <option value="fast">{t.review.depthPresets.fast}</option>
+                <option value="standard">{t.review.depthPresets.standard}</option>
+                <option value="deep">{t.review.depthPresets.deep}</option>
+              </select>
+            </div>
+
+            <button
+              type="button"
+              data-testid="reanalyze-btn"
+              disabled={analyzing}
+              onClick={() => {
+                setAnalysisSettingsOpen(false);
+                void startAnalysis(depthPreset);
+              }}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
+            >
+              <Sparkles className="w-4 h-4 shrink-0" />
+              {t.review.reanalyze}
+            </button>
           </div>
         </div>
       )}
