@@ -59,6 +59,8 @@ interface PlayViewProps {
   initialFen?: string | null;
   onConsumeInitialFen?: () => void;
   onOpenReview: (game: StoredGame) => void;
+  onGameActiveChange?: (active: boolean) => void;
+  exitSignal?: number;
 }
 
 function createGameId(): string {
@@ -68,7 +70,13 @@ function createGameId(): string {
   return `game-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
 }
 
-export function PlayView({ initialFen, onConsumeInitialFen, onOpenReview }: PlayViewProps) {
+export function PlayView({
+  initialFen,
+  onConsumeInitialFen,
+  onOpenReview,
+  onGameActiveChange,
+  exitSignal = 0,
+}: PlayViewProps) {
   const { t } = useI18n();
   const { user } = useAuth();
   const { profile } = usePlayerProfile();
@@ -223,6 +231,21 @@ export function PlayView({ initialFen, onConsumeInitialFen, onOpenReview }: Play
     setGameOverModalOpen(false);
     setGameStarted(false);
   }, []);
+
+  useEffect(() => {
+    onGameActiveChange?.(gameStarted);
+    return () => {
+      onGameActiveChange?.(false);
+    };
+  }, [gameStarted, onGameActiveChange]);
+
+  const lastExitSignalRef = useRef<number>(exitSignal);
+  useEffect(() => {
+    if (exitSignal !== lastExitSignalRef.current) {
+      lastExitSignalRef.current = exitSignal;
+      returnToSetup();
+    }
+  }, [exitSignal, returnToSetup]);
 
   useEffect(() => {
     if (initialFen) {
@@ -738,7 +761,7 @@ export function PlayView({ initialFen, onConsumeInitialFen, onOpenReview }: Play
     const previewFlipped = mode === 'bot' ? colorChoice === 'b' : manualFlip;
 
     return (
-      <div className="h-full min-h-0 flex flex-col md:grid md:grid-cols-[minmax(0,min(640px,calc(100dvh-140px)))_minmax(320px,420px)] lg:grid-cols-[minmax(0,min(760px,calc(100dvh-140px)))_minmax(360px,440px)] gap-3 md:gap-6 items-center justify-center overflow-hidden">
+      <div className="h-full min-h-0 px-2 sm:px-0 flex flex-col md:grid md:grid-cols-[minmax(0,min(640px,calc(100dvh-140px)))_minmax(320px,420px)] lg:grid-cols-[minmax(0,min(760px,calc(100dvh-140px)))_minmax(360px,440px)] gap-3 md:gap-6 items-center justify-center overflow-hidden">
         {/* Live board preview */}
         <div className="w-full max-w-[min(56vw,190px)] sm:max-w-[min(56vw,250px)] md:max-w-none shrink-0 pointer-events-none select-none">
           <ChessBoard
@@ -923,32 +946,34 @@ export function PlayView({ initialFen, onConsumeInitialFen, onOpenReview }: Play
       {/* Board column */}
       <div
         data-testid="play-board-column"
-        className="w-full max-w-[min(86vw,calc(100dvh-354px))] md:max-w-none flex flex-col justify-start gap-1.5 shrink-0 relative"
+        className="w-full max-w-[calc(100dvh-240px)] md:max-w-none flex flex-col justify-start gap-1.5 shrink-0 relative"
       >
-        <PlayerBar
-          name={getPlayerLabel(topColor)}
-          color={topColor}
-          avatarKind={
-            mode === 'bot' ? (topColor === humanColor ? 'human' : 'bot') : topColor === 'w' ? 'human' : 'guest'
-          }
-          botElo={activeProfile.elo}
-          capturedPieces={
-            topColor === 'w'
-              ? displayedCaptures.capturedByWhite
-              : displayedCaptures.capturedByBlack
-          }
-          materialAdvantage={
-            topColor === 'w'
-              ? Math.max(0, displayPosition.materialDiffWhite)
-              : Math.max(0, -displayPosition.materialDiffWhite)
-          }
-          isActiveTurn={!effectiveGameOver.isOver && livePosition.turn === topColor}
-          subtitle={
-            mode === 'bot' && topColor !== humanColor && botThinking
-              ? t.play.botThinking
-              : undefined
-          }
-        />
+        <div className="px-2 sm:px-0">
+          <PlayerBar
+            name={getPlayerLabel(topColor)}
+            color={topColor}
+            avatarKind={
+              mode === 'bot' ? (topColor === humanColor ? 'human' : 'bot') : topColor === 'w' ? 'human' : 'guest'
+            }
+            botElo={activeProfile.elo}
+            capturedPieces={
+              topColor === 'w'
+                ? displayedCaptures.capturedByWhite
+                : displayedCaptures.capturedByBlack
+            }
+            materialAdvantage={
+              topColor === 'w'
+                ? Math.max(0, displayPosition.materialDiffWhite)
+                : Math.max(0, -displayPosition.materialDiffWhite)
+            }
+            isActiveTurn={!effectiveGameOver.isOver && livePosition.turn === topColor}
+            subtitle={
+              mode === 'bot' && topColor !== humanColor && botThinking
+                ? t.play.botThinking
+                : undefined
+            }
+          />
+        </div>
 
         <ChessBoard
           fen={displayFen}
@@ -964,36 +989,38 @@ export function PlayView({ initialFen, onConsumeInitialFen, onOpenReview }: Play
           promotionPromptLabel={t.play.choosePromotion}
         />
 
-        <PlayerBar
-          name={getPlayerLabel(bottomColor)}
-          color={bottomColor}
-          avatarKind={
-            mode === 'bot'
-              ? bottomColor === humanColor
-                ? 'human'
-                : 'bot'
-              : bottomColor === 'w'
-                ? 'human'
-                : 'guest'
-          }
-          botElo={activeProfile.elo}
-          capturedPieces={
-            bottomColor === 'w'
-              ? displayedCaptures.capturedByWhite
-              : displayedCaptures.capturedByBlack
-          }
-          materialAdvantage={
-            bottomColor === 'w'
-              ? Math.max(0, displayPosition.materialDiffWhite)
-              : Math.max(0, -displayPosition.materialDiffWhite)
-          }
-          isActiveTurn={!effectiveGameOver.isOver && livePosition.turn === bottomColor}
-          subtitle={
-            mode === 'bot' && bottomColor !== humanColor && botThinking
-              ? t.play.botThinking
-              : undefined
-          }
-        />
+        <div className="px-2 sm:px-0">
+          <PlayerBar
+            name={getPlayerLabel(bottomColor)}
+            color={bottomColor}
+            avatarKind={
+              mode === 'bot'
+                ? bottomColor === humanColor
+                  ? 'human'
+                  : 'bot'
+                : bottomColor === 'w'
+                  ? 'human'
+                  : 'guest'
+            }
+            botElo={activeProfile.elo}
+            capturedPieces={
+              bottomColor === 'w'
+                ? displayedCaptures.capturedByWhite
+                : displayedCaptures.capturedByBlack
+            }
+            materialAdvantage={
+              bottomColor === 'w'
+                ? Math.max(0, displayPosition.materialDiffWhite)
+                : Math.max(0, -displayPosition.materialDiffWhite)
+            }
+            isActiveTurn={!effectiveGameOver.isOver && livePosition.turn === bottomColor}
+            subtitle={
+              mode === 'bot' && bottomColor !== humanColor && botThinking
+                ? t.play.botThinking
+                : undefined
+            }
+          />
+        </div>
 
         {(premove || engineError) && (
           <div className="pointer-events-none absolute bottom-10 left-1/2 -translate-x-1/2 z-30 w-max max-w-[92%] rounded-full bg-stone-900/90 px-3 py-1 text-center shadow">
@@ -1009,7 +1036,7 @@ export function PlayView({ initialFen, onConsumeInitialFen, onOpenReview }: Play
       {/* Active Game Moves Column (no setup options here) */}
       <div
         data-testid="play-moves-panel"
-        className="w-full flex-1 min-h-0 md:flex-none md:relative md:h-full"
+        className="w-full px-2 sm:px-0 flex-1 min-h-0 md:flex-none md:relative md:h-full"
       >
         <div className="h-full md:absolute md:inset-0 flex flex-col gap-2 overflow-hidden">
           {/* Slim summary strip when Game Over modal is dismissed */}

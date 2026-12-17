@@ -435,7 +435,7 @@ export function ChessBoard({
       <div
         ref={boardRef}
         onContextMenu={(e) => e.preventDefault()}
-        className="relative aspect-square w-full grid grid-cols-8 grid-rows-8 rounded-[4px] overflow-hidden shadow-xl border border-stone-700/60 dark:border-stone-700"
+        className="relative aspect-square w-full grid grid-cols-8 grid-rows-8 rounded-[2px] overflow-hidden shadow-xl border border-stone-700/60 dark:border-stone-700"
         style={{ touchAction: 'none' }}
       >
         {displayRows.map((rank, rowIdx) =>

@@ -9,6 +9,10 @@ export const en: TranslationDict = {
     history: 'History',
     profile: 'Profile',
     licenses: 'Licenses',
+    leaveGameTitle: 'Leave match?',
+    leaveGameBody: 'You have a match in progress. Are you sure you want to leave?',
+    stayInGame: 'Keep playing',
+    leaveGameConfirm: 'Leave',
   },
   theme: {
     toLight: 'Light theme',

@@ -7,6 +7,10 @@ export const ptBR = {
     history: 'Histórico',
     profile: 'Perfil',
     licenses: 'Licenças',
+    leaveGameTitle: 'Sair da partida?',
+    leaveGameBody: 'Você tem uma partida em andamento. Deseja realmente sair?',
+    stayInGame: 'Continuar jogando',
+    leaveGameConfirm: 'Sair',
   },
   theme: {
     toLight: 'Tema claro',

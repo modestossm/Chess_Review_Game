@@ -1186,9 +1186,9 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
       {/* Board + EvalBar + navigation */}
       <div
         data-testid="review-board-column"
-        className="w-full max-w-[min(56vw,196px)] [@media(max-width:639px)_and_(min-height:760px)]:max-w-[min(64vw,224px)] [@media(max-width:639px)_and_(min-height:860px)]:max-w-[min(68vw,252px)] sm:max-w-[min(60vw,280px)] lg:max-w-none flex flex-col justify-start gap-1 lg:gap-1.5 shrink-0"
+        className="w-full max-w-[calc(100dvh-250px)] sm:max-w-[min(80vw,calc(100dvh-260px))] lg:max-w-none flex flex-col justify-start gap-1 lg:gap-1.5 shrink-0"
       >
-        <div className="w-full flex items-stretch gap-1.5 sm:gap-2">
+        <div className="w-full flex items-stretch gap-1 sm:gap-2">
           <EvalBar
             score={evalBarData.score}
             whiteWinPercent={evalBarData.whiteWinPercent}
@@ -1210,52 +1210,54 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
           </div>
         </div>
 
-        <ReviewNavBar
-          leftPlayer={{
-            name: topColor === 'w' ? game.whiteName : game.blackName,
-            color: topColor,
-            avatarUrl: getReviewPlayerAvatarUrl(topColor),
-            capturedPieces:
-              topColor === 'w'
-                ? displayedCaptures.capturedByWhite
-                : displayedCaptures.capturedByBlack,
-            materialAdvantage:
-              topColor === 'w'
-                ? Math.max(0, boardPosition.materialDiffWhite)
-                : Math.max(0, -boardPosition.materialDiffWhite),
-            isActiveTurn: boardPosition.turn === topColor,
-          }}
-          rightPlayer={{
-            name: bottomColor === 'w' ? game.whiteName : game.blackName,
-            color: bottomColor,
-            avatarUrl: getReviewPlayerAvatarUrl(bottomColor),
-            capturedPieces:
-              bottomColor === 'w'
-                ? displayedCaptures.capturedByWhite
-                : displayedCaptures.capturedByBlack,
-            materialAdvantage:
-              bottomColor === 'w'
-                ? Math.max(0, boardPosition.materialDiffWhite)
-                : Math.max(0, -boardPosition.materialDiffWhite),
-            isActiveTurn: boardPosition.turn === bottomColor,
-          }}
-          currentPly={navCurrent}
-          totalPlies={navTotal}
-          inRetryMode={Boolean(retryTarget)}
-          canGoBackward={canGoBackward}
-          canGoForward={canGoForward}
-          isFiltered={Boolean(filteredPlies && filteredPlies.length > 0)}
-          onFirst={goFirstPly}
-          onPrev={goPrevPly}
-          onNext={goNextPly}
-          onLast={goLastPly}
-        />
+        <div className="px-2 sm:px-0">
+          <ReviewNavBar
+            leftPlayer={{
+              name: topColor === 'w' ? game.whiteName : game.blackName,
+              color: topColor,
+              avatarUrl: getReviewPlayerAvatarUrl(topColor),
+              capturedPieces:
+                topColor === 'w'
+                  ? displayedCaptures.capturedByWhite
+                  : displayedCaptures.capturedByBlack,
+              materialAdvantage:
+                topColor === 'w'
+                  ? Math.max(0, boardPosition.materialDiffWhite)
+                  : Math.max(0, -boardPosition.materialDiffWhite),
+              isActiveTurn: boardPosition.turn === topColor,
+            }}
+            rightPlayer={{
+              name: bottomColor === 'w' ? game.whiteName : game.blackName,
+              color: bottomColor,
+              avatarUrl: getReviewPlayerAvatarUrl(bottomColor),
+              capturedPieces:
+                bottomColor === 'w'
+                  ? displayedCaptures.capturedByWhite
+                  : displayedCaptures.capturedByBlack,
+              materialAdvantage:
+                bottomColor === 'w'
+                  ? Math.max(0, boardPosition.materialDiffWhite)
+                  : Math.max(0, -boardPosition.materialDiffWhite),
+              isActiveTurn: boardPosition.turn === bottomColor,
+            }}
+            currentPly={navCurrent}
+            totalPlies={navTotal}
+            inRetryMode={Boolean(retryTarget)}
+            canGoBackward={canGoBackward}
+            canGoForward={canGoForward}
+            isFiltered={Boolean(filteredPlies && filteredPlies.length > 0)}
+            onFirst={goFirstPly}
+            onPrev={goPrevPly}
+            onNext={goNextPly}
+            onLast={goLastPly}
+          />
+        </div>
       </div>
 
       {/* Review sidebar: locked to left column height on desktop, zero scroll on mobile */}
       <div
         data-testid="review-sidebar-container"
-        className="w-full flex-1 min-h-0 overflow-hidden lg:overflow-visible lg:flex-none lg:relative lg:h-full"
+        className="w-full px-2 sm:px-0 flex-1 min-h-0 overflow-hidden lg:overflow-visible lg:flex-none lg:relative lg:h-full"
       >
         <div className="h-full min-h-0 flex flex-col gap-1 lg:[@media(min-height:780px)]:gap-1.5 lg:absolute lg:inset-0 overflow-hidden">
         {/* Single-row compact toolbar inside right panel */}

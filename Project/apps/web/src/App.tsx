@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Crown, FileInput, Globe, History, Moon, Scale, Sun, User, WifiOff } from 'lucide-react';
 import { AccountModal } from './components/AccountModal';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
@@ -41,9 +41,66 @@ function AppShell() {
   const [verifyStatusMessage, setVerifyStatusMessage] = useState<string | null>(null);
   const [pendingPlayFen, setPendingPlayFen] = useState<string | null>(null);
   const [pendingRoomCode, setPendingRoomCode] = useState<string | null>(null);
+  const [playGameActive, setPlayGameActive] = useState<boolean>(false);
+  const [onlineMatchActive, setOnlineMatchActive] = useState<boolean>(false);
+  const [playExitSignal, setPlayExitSignal] = useState<number>(0);
+  const [onlineExitSignal, setOnlineExitSignal] = useState<number>(0);
+  const [exitConfirmTarget, setExitConfirmTarget] = useState<Tab | null>(null);
   const [isOffline, setIsOffline] = useState<boolean>(
     typeof navigator !== 'undefined' ? !navigator.onLine : false,
   );
+
+  const isInActiveGame =
+    (tab === 'play' && playGameActive) || (tab === 'online' && onlineMatchActive);
+  const isInActiveGameRef = useRef(isInActiveGame);
+  isInActiveGameRef.current = isInActiveGame;
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
+  const guardPushedRef = useRef(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (isInActiveGame && !guardPushedRef.current) {
+      window.history.pushState({ inGameGuard: true }, '');
+      guardPushedRef.current = true;
+    } else if (!isInActiveGame) {
+      guardPushedRef.current = false;
+    }
+  }, [isInActiveGame]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPopState = () => {
+      if (isInActiveGameRef.current) {
+        window.history.pushState({ inGameGuard: true }, '');
+        guardPushedRef.current = true;
+        setExitConfirmTarget(tabRef.current);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const requestNavigation = (nextTab: Tab) => {
+    if (isInActiveGame) {
+      setExitConfirmTarget(nextTab);
+      return;
+    }
+    setTab(nextTab);
+  };
+
+  const confirmLeaveGame = () => {
+    const target = exitConfirmTarget;
+    setExitConfirmTarget(null);
+    if (!target) return;
+    if (tab === 'play' && playGameActive) {
+      setPlayExitSignal((n) => n + 1);
+    }
+    if (tab === 'online' && onlineMatchActive) {
+      setOnlineExitSignal((n) => n + 1);
+    }
+    setTab(target);
+  };
 
   useEffect(() => {
     const onOnline = () => setIsOffline(false);
@@ -180,7 +237,7 @@ function AppShell() {
         <div className="max-w-[1600px] mx-auto px-3 sm:px-5 h-12 flex items-center justify-between gap-2">
           <button
             type="button"
-            onClick={() => setTab('play')}
+            onClick={() => requestNavigation('play')}
             className="flex items-center gap-2 font-bold text-sm lg:text-lg tracking-tight whitespace-nowrap shrink-0 cursor-pointer"
           >
             <span className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
@@ -198,7 +255,7 @@ function AppShell() {
                   key={item.key}
                   type="button"
                   data-testid={`nav-${item.key}`}
-                  onClick={() => setTab(item.key)}
+                  onClick={() => requestNavigation(item.key)}
                   className={`inline-flex items-center gap-1 lg:gap-1.5 px-2 lg:px-3 py-1.5 rounded-lg text-xs lg:text-sm font-medium whitespace-nowrap transition cursor-pointer ${
                     active
                       ? 'bg-emerald-600 text-white'
@@ -225,7 +282,7 @@ function AppShell() {
             <button
               type="button"
               data-testid="nav-profile"
-              onClick={() => setTab('profile')}
+              onClick={() => requestNavigation('profile')}
               className={`inline-flex items-center gap-1.5 px-2 lg:px-2.5 py-1 rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 transition cursor-pointer ${
                 tab === 'profile'
                   ? 'border-emerald-500 bg-emerald-600 text-white'
@@ -276,33 +333,35 @@ function AppShell() {
           </div>
         </div>
 
-        {/* Mobile nav bar */}
-        <nav className="md:hidden grid grid-cols-5 border-t border-stone-200 dark:border-stone-800">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = tab === item.key;
-            return (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => setTab(item.key)}
-                className={`flex flex-col items-center justify-center py-1.5 text-[11px] font-medium cursor-pointer ${
-                  active
-                    ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/10'
-                    : 'text-stone-600 dark:text-stone-400'
-                }`}
-              >
-                <Icon className="w-4 h-4 mb-0.5" />
-                {item.label}
-              </button>
-            );
-          })}
-        </nav>
+        {/* Mobile nav bar (hidden while a match/game is active) */}
+        {!isInActiveGame && (
+          <nav className="md:hidden grid grid-cols-5 border-t border-stone-200 dark:border-stone-800">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => requestNavigation(item.key)}
+                  className={`flex flex-col items-center justify-center py-1.5 text-[11px] font-medium cursor-pointer ${
+                    active
+                      ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/10'
+                      : 'text-stone-600 dark:text-stone-400'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 mb-0.5" />
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
+        )}
       </header>
 
-      <main className="flex-1 min-h-0 max-w-[1600px] w-full mx-auto px-2 sm:px-4 py-2 overflow-hidden flex flex-col">
+      <main className="flex-1 min-h-0 max-w-[1600px] w-full mx-auto px-0 sm:px-4 py-2 overflow-hidden flex flex-col">
         {sharedLoadError && (
-          <div className="mb-2 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-400">
+          <div className="mx-2 sm:mx-0 mb-2 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-400">
             {sharedLoadError}
           </div>
         )}
@@ -311,6 +370,8 @@ function AppShell() {
             initialFen={pendingPlayFen}
             onConsumeInitialFen={() => setPendingPlayFen(null)}
             onOpenReview={openReview}
+            onGameActiveChange={setPlayGameActive}
+            exitSignal={playExitSignal}
           />
         )}
         {tab === 'online' && (
@@ -319,12 +380,20 @@ function AppShell() {
             onConsumeInitialRoomCode={() => setPendingRoomCode(null)}
             onOpenReview={openReview}
             onOpenAccountModal={() => setAccountModalOpen(true)}
+            onMatchActiveChange={setOnlineMatchActive}
+            exitSignal={onlineExitSignal}
           />
         )}
         {tab === 'import' && (
-          <ImportView onOpenReview={openReview} onPlayFromFen={playFromFen} />
+          <div className="flex-1 min-h-0 overflow-hidden flex flex-col px-2 sm:px-0">
+            <ImportView onOpenReview={openReview} onPlayFromFen={playFromFen} />
+          </div>
         )}
-        {tab === 'history' && <HistoryView onOpenReview={openReview} />}
+        {tab === 'history' && (
+          <div className="flex-1 min-h-0 overflow-hidden flex flex-col px-2 sm:px-0">
+            <HistoryView onOpenReview={openReview} />
+          </div>
+        )}
         {tab === 'review' && activeReviewGame && (
           <ReviewView
             game={activeReviewGame}
@@ -333,9 +402,15 @@ function AppShell() {
           />
         )}
         {tab === 'profile' && (
-          <ProfileView onOpenAccountModal={() => setAccountModalOpen(true)} />
+          <div className="flex-1 min-h-0 overflow-hidden flex flex-col px-2 sm:px-0">
+            <ProfileView onOpenAccountModal={() => setAccountModalOpen(true)} />
+          </div>
         )}
-        {tab === 'licenses' && <LicensesView />}
+        {tab === 'licenses' && (
+          <div className="flex-1 min-h-0 overflow-hidden flex flex-col px-2 sm:px-0">
+            <LicensesView />
+          </div>
+        )}
       </main>
       <AccountModal
         open={accountModalOpen}
@@ -347,6 +422,46 @@ function AppShell() {
         verifyStatusMessage={verifyStatusMessage}
         onClearResetToken={() => setResetPasswordToken(null)}
       />
+
+      {exitConfirmTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          onClick={() => setExitConfirmTarget(null)}
+        >
+          <div
+            data-testid="leave-game-modal"
+            className="w-full max-w-sm rounded-2xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-5 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-1">
+              <h3 className="text-base font-bold text-stone-900 dark:text-stone-100">
+                {t.nav.leaveGameTitle}
+              </h3>
+              <p className="text-sm text-stone-600 dark:text-stone-400">
+                {t.nav.leaveGameBody}
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                data-testid="stay-in-game-btn"
+                onClick={() => setExitConfirmTarget(null)}
+                className="px-3 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-xs sm:text-sm font-medium cursor-pointer"
+              >
+                {t.nav.stayInGame}
+              </button>
+              <button
+                type="button"
+                data-testid="confirm-leave-game-btn"
+                onClick={confirmLeaveGame}
+                className="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-semibold cursor-pointer"
+              >
+                {t.nav.leaveGameConfirm}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

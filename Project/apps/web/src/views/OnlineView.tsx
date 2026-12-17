@@ -60,6 +60,8 @@ interface OnlineViewProps {
   onConsumeInitialRoomCode?: () => void;
   onOpenReview: (game: StoredGame) => void;
   onOpenAccountModal: () => void;
+  onMatchActiveChange?: (active: boolean) => void;
+  exitSignal?: number;
 }
 
 const TIME_CONTROL_OPTIONS: Array<{
@@ -96,6 +98,8 @@ export function OnlineView({
   onConsumeInitialRoomCode,
   onOpenReview,
   onOpenAccountModal,
+  onMatchActiveChange,
+  exitSignal = 0,
 }: OnlineViewProps) {
   const { t } = useI18n();
   const { user } = useAuth();
@@ -127,6 +131,25 @@ export function OnlineView({
     white: number | null;
     black: number | null;
   }>({ white: null, black: null });
+
+  const matchActive = Boolean(match);
+  useEffect(() => {
+    onMatchActiveChange?.(matchActive);
+    return () => {
+      onMatchActiveChange?.(false);
+    };
+  }, [matchActive, onMatchActiveChange]);
+
+  const lastExitSignalRef = useRef<number>(exitSignal);
+  useEffect(() => {
+    if (exitSignal !== lastExitSignalRef.current) {
+      lastExitSignalRef.current = exitSignal;
+      saveActiveOnlineRoomCode(null);
+      setPremove(null);
+      setDisconnectGraceSec(null);
+      setMatch(null);
+    }
+  }, [exitSignal]);
 
   const socketRef = useRef<RealtimeSocket | null>(null);
   const tokenRef = useRef<string | null>(null);
@@ -643,7 +666,7 @@ export function OnlineView({
     return (
       <div
         data-testid="online-lobby"
-        className="h-full min-h-0 max-w-4xl w-full mx-auto flex flex-col gap-2 overflow-hidden py-1 md:block md:overflow-y-auto md:py-2 md:space-y-4"
+        className="h-full min-h-0 max-w-4xl w-full mx-auto px-2 sm:px-0 flex flex-col gap-2 overflow-hidden py-1 md:block md:overflow-y-auto md:py-2 md:space-y-4"
       >
         <div className="shrink-0">
           <h1 className="text-base sm:text-xl md:text-2xl font-bold flex items-center gap-2">
@@ -692,7 +715,7 @@ export function OnlineView({
 
         {/* Desktop inline time control selector */}
         <div className="hidden md:block rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-4 space-y-3">
-          <div className="flex items-center justify-between gap-2">
+          <div className="px-2 sm:px-0 flex items-center justify-between gap-2">
             <span className="text-xs font-semibold uppercase tracking-wider text-stone-500 flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5" />
               {t.online.timeControlLabel}
@@ -934,7 +957,7 @@ export function OnlineView({
               onClick={(e) => e.stopPropagation()}
               className="w-full max-w-sm rounded-2xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#1f1d1a] p-4 shadow-2xl space-y-3.5"
             >
-              <div className="flex items-center justify-between gap-2">
+              <div className="px-2 sm:px-0 flex items-center justify-between gap-2">
                 <h2 className="text-sm font-bold flex items-center gap-1.5">
                   <Clock className="w-4 h-4 text-emerald-500" />
                   {t.online.timeControlLabel}
@@ -1021,8 +1044,8 @@ export function OnlineView({
   return (
     <div className="h-full min-h-0 flex flex-col xl:grid xl:grid-cols-[minmax(0,min(880px,calc(100dvh-100px)))_380px] gap-2 xl:gap-4 items-center xl:items-stretch justify-start xl:justify-center overflow-hidden">
       {/* Board column */}
-      <div className="w-full max-w-[min(92vw,calc(100dvh-230px))] xl:max-w-none flex flex-col gap-1.5 shrink-0">
-        <div className="flex items-center justify-between gap-2">
+      <div className="w-full max-w-[calc(100dvh-230px)] xl:max-w-none flex flex-col gap-1.5 shrink-0">
+        <div className="px-2 sm:px-0 flex items-center justify-between gap-2">
           <div className="flex-1 min-w-0">
             <PlayerBar
               name={topSeat ? `${topSeat.name}${topSeat.elo ? ` (${topSeat.elo})` : ''}` : '...'}
@@ -1064,7 +1087,7 @@ export function OnlineView({
           promotionPromptLabel={t.play.choosePromotion}
         />
 
-        <div className="flex items-center justify-between gap-2">
+        <div className="px-2 sm:px-0 flex items-center justify-between gap-2">
           <div className="flex-1 min-w-0">
             <PlayerBar
               name={
@@ -1096,9 +1119,9 @@ export function OnlineView({
       </div>
 
       {/* Match sidebar */}
-      <div className="w-full flex-1 min-h-0 flex flex-col gap-2 overflow-hidden">
+      <div className="w-full px-2 sm:px-0 flex-1 min-h-0 flex flex-col gap-2 overflow-hidden">
         <div className="rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-3 space-y-2 shrink-0">
-          <div className="flex items-center justify-between gap-2">
+          <div className="px-2 sm:px-0 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
                 {t.online.status[match.status]}
@@ -1153,7 +1176,7 @@ export function OnlineView({
           {match.status === 'waiting' && (
             <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 p-3 space-y-2">
               <p className="text-xs font-medium">{t.online.waitingOpponent}</p>
-              <div className="flex items-center justify-between gap-2">
+              <div className="px-2 sm:px-0 flex items-center justify-between gap-2">
                 <span className="text-xs">
                   {t.online.roomCodeLabel}:{' '}
                   <strong className="font-mono">{match.roomCode}</strong>
