@@ -91,7 +91,7 @@ export type ServerWsMessage =
       participant: { kind: 'user' | 'guest'; id: string; displayName: string };
     }
   | { type: 'pong'; serverNow: number }
-  | { type: 'queue:waiting'; timeControlKey: TimeControlKey; elo: number }
+  | { type: 'queue:waiting'; timeControlKey: TimeControlKey; elo: number; queueSize?: number }
   | { type: 'queue:left' }
   | { type: 'queue:matched'; match: OnlineMatchState }
   | { type: 'match:state'; match: OnlineMatchState }
@@ -148,7 +148,7 @@ export function saveGuestSession(session: GuestSession): void {
 
 export async function ensureGuestSession(displayName?: string): Promise<GuestSession> {
   const existing = loadSavedGuestSession();
-  if (existing && (!displayName || existing.displayName === displayName.trim())) {
+  if (existing) {
     return existing;
   }
   const response = await fetch('/api/realtime/guest-token', {
@@ -211,6 +211,40 @@ export async function joinPrivateRoomApi(
   return payload.match;
 }
 
+export async function listMyRoomsApi(guestToken?: string): Promise<OnlineMatchState[]> {
+  const response = await fetch('/api/realtime/rooms/mine', {
+    method: 'GET',
+    credentials: 'include',
+    headers: {
+      ...(guestToken ? { 'x-guest-token': guestToken } : {}),
+    },
+  });
+  if (!response.ok) {
+    return [];
+  }
+  const payload = (await response.json()) as { rooms?: OnlineMatchState[] };
+  return payload.rooms ?? [];
+}
+
+export async function cancelPrivateRoomApi(
+  roomCode: string,
+  guestToken?: string,
+): Promise<void> {
+  const response = await fetch(`/api/realtime/rooms/${encodeURIComponent(roomCode)}`, {
+    method: 'DELETE',
+    credentials: 'include',
+    headers: {
+      ...(guestToken ? { 'x-guest-token': guestToken } : {}),
+    },
+  });
+  if (!response.ok) {
+    const errBody = (await response.json().catch(() => null)) as {
+      error?: { message?: string };
+    } | null;
+    throw new Error(errBody?.error?.message ?? `Failed to close room (${response.status})`);
+  }
+}
+
 export async function getMyRankingsApi(): Promise<UserRankingsResponse> {
   const response = await fetch('/api/ranking/me', {
     credentials: 'include',
@@ -246,6 +280,7 @@ export class RealtimeSocket {
   private reconnectAttempts = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private pendingMessages: string[] = [];
 
   constructor(
     private readonly tokenProvider: () => string | null,
@@ -278,6 +313,12 @@ export class RealtimeSocket {
       this.reconnectAttempts = 0;
       this.onStatusChange(true);
       this.startPing();
+      while (this.pendingMessages.length > 0 && ws.readyState === WebSocket.OPEN) {
+        const queued = this.pendingMessages.shift();
+        if (queued) {
+          ws.send(queued);
+        }
+      }
     };
 
     ws.onmessage = (event) => {
@@ -330,15 +371,21 @@ export class RealtimeSocket {
       | { type: 'draw:offer' | 'draw:accept' | 'draw:decline'; roomCode: string }
       | { type: 'rematch:offer' | 'rematch:accept'; roomCode: string },
   ): boolean {
+    const serialized = JSON.stringify(msg);
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      if (msg.type !== 'ping' && !this.closedByClient) {
+        this.pendingMessages = this.pendingMessages.slice(-9);
+        this.pendingMessages.push(serialized);
+      }
       return false;
     }
-    this.ws.send(JSON.stringify(msg));
+    this.ws.send(serialized);
     return true;
   }
 
   close(): void {
     this.closedByClient = true;
+    this.pendingMessages = [];
     this.stopPing();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);

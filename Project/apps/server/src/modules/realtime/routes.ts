@@ -145,6 +145,19 @@ export function registerRealtimeRoutes(
     return reply.status(201).send({ match });
   });
 
+  app.get('/api/realtime/rooms/mine', async (request, reply) => {
+    const participant = await resolveFromHttp(request);
+    const rooms = deps.roomManager.listActiveRoomsForParticipant(participant);
+    return reply.status(200).send({ rooms });
+  });
+
+  app.delete('/api/realtime/rooms/:roomCode', async (request, reply) => {
+    const participant = await resolveFromHttp(request);
+    const params = roomCodeParamsSchema.parse(request.params);
+    await deps.roomManager.cancelWaitingRoom(participant, params.roomCode);
+    return reply.status(200).send({ ok: true });
+  });
+
   app.get('/api/realtime/rooms/:roomCode', async (request, reply) => {
     const params = roomCodeParamsSchema.parse(request.params);
     const match = await deps.roomManager.getRoomSnapshot(params.roomCode);

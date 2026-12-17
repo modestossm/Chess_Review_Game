@@ -601,14 +601,17 @@ export class RealtimeRoomManager {
     }
 
     const creatorKey = participantKey(creator);
-    let waitingCount = 0;
+    const waitingRooms: ActiveRoom[] = [];
     for (const room of this.roomsByCode.values()) {
       if (room.status === 'waiting' && room.white.key === creatorKey) {
-        waitingCount += 1;
+        waitingRooms.push(room);
       }
     }
-    if (waitingCount >= this.timings.maxWaitingRoomsPerPlayer) {
-      throw new ConflictError('Too many open waiting rooms', 'WAITING_ROOM_LIMIT');
+    while (waitingRooms.length >= this.timings.maxWaitingRoomsPerPlayer) {
+      const oldest = waitingRooms.shift();
+      if (oldest) {
+        await this.cancelWaitingRoomInternal(oldest);
+      }
     }
 
     const room = await this.insertNewMatchRecord({
@@ -620,6 +623,54 @@ export class RealtimeRoomManager {
     });
 
     return this.toSnapshot(room);
+  }
+
+  private async cancelWaitingRoomInternal(room: ActiveRoom): Promise<void> {
+    if (room.status !== 'waiting') {
+      return;
+    }
+    this.clearAllRoomTimers(room);
+    room.status = 'aborted';
+    room.result = '*';
+    room.terminationReason = 'aborted';
+    room.endedAt = new Date();
+    await this.persistRoom(room);
+    this.broadcastState(room);
+    this.roomsByCode.delete(room.roomCode);
+    this.roomsById.delete(room.id);
+  }
+
+  async cancelWaitingRoom(
+    participant: ParticipantIdentity,
+    rawCode: string,
+  ): Promise<void> {
+    const code = rawCode.trim().toUpperCase();
+    const room = await this.ensureRoomLoaded(code);
+    if (!room) {
+      throw new NotFoundError('Room not found', 'ROOM_NOT_FOUND');
+    }
+    const key = participantKey(participant);
+    if (room.white.key !== key) {
+      throw new ForbiddenError('Only the room creator can close a waiting room', 'NOT_ROOM_CREATOR');
+    }
+    if (room.status !== 'waiting') {
+      throw new ConflictError('Only waiting rooms can be closed', 'ROOM_NOT_WAITING');
+    }
+    await this.cancelWaitingRoomInternal(room);
+  }
+
+  listActiveRoomsForParticipant(participant: ParticipantIdentity): MatchStateSnapshot[] {
+    const key = participantKey(participant);
+    const results: MatchStateSnapshot[] = [];
+    for (const room of this.roomsByCode.values()) {
+      if (
+        (room.status === 'waiting' || room.status === 'in_progress') &&
+        (room.white.key === key || room.black?.key === key)
+      ) {
+        results.push(this.toSnapshot(room));
+      }
+    }
+    return results.reverse();
   }
 
   private async ensureRoomLoaded(rawCode: string): Promise<ActiveRoom | null> {
@@ -930,14 +981,14 @@ export class RealtimeRoomManager {
 
     const elo = await this.rankingGateway.getRatingForUser(participant.userId, tc.category);
     const key = participantKey(participant);
-    const queue = this.queues.get(tc.key) ?? [];
+    const queue = (this.queues.get(tc.key) ?? []).filter((entry) => entry.socket.readyState === 1);
 
     // Find another player in queue (different userId) with closest Elo
     let opponentIdx = -1;
     let bestEloDiff = Number.POSITIVE_INFINITY;
     for (let i = 0; i < queue.length; i += 1) {
       const entry = queue[i]!;
-      if (entry.key === key || entry.socket.readyState !== 1) {
+      if (entry.key === key) {
         continue;
       }
       const diff = Math.abs(entry.elo - elo);
@@ -959,6 +1010,7 @@ export class RealtimeRoomManager {
         type: 'queue:waiting',
         timeControlKey: tc.key,
         elo,
+        queueSize: queue.length,
       });
       return;
     }

@@ -32,10 +32,10 @@ export function PlayerBar({
 
   return (
     <div
-      className={`h-11 sm:h-12 shrink-0 flex items-center gap-2.5 px-2 py-1 rounded-lg border transition ${
+      className={`h-11 sm:h-12 shrink-0 flex items-center gap-2.5 px-2.5 py-1 rounded-lg border transition-colors ${
         isActiveTurn
-          ? 'bg-emerald-500/10 border-emerald-500/50'
-          : 'bg-stone-100/70 dark:bg-stone-900/70 border-stone-300 dark:border-stone-800'
+          ? 'bg-white dark:bg-[#252320] border-stone-300 dark:border-stone-700 border-l-[3px] border-l-emerald-500 shadow-sm'
+          : 'bg-stone-100/60 dark:bg-stone-900/60 border-stone-300/70 dark:border-stone-800/80 opacity-85'
       }`}
     >
       {/* Square player / bot avatar slot (read-only during match; edit in Profile) */}
@@ -89,6 +89,12 @@ export function PlayerBar({
             <span className="text-[11px] leading-none text-stone-500 dark:text-stone-400 truncate">
               · {subtitle}
             </span>
+          )}
+          {isActiveTurn && (
+            <span
+              aria-hidden="true"
+              className="ml-auto w-2 h-2 rounded-full bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.75)] shrink-0"
+            />
           )}
         </div>
         <div className="min-h-[16px] flex items-center">
