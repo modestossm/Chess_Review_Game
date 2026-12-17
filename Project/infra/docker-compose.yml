@@ -1,13 +1,42 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
+  caddy:
+    image: caddy:2.9-alpine
+    container_name: chess-review-caddy
+    restart: unless-stopped
+    mem_limit: 96m
+    logging: *default-logging
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+      - api
+    networks:
+      - chess-edge
+
   web:
     build:
       context: ..
       dockerfile: infra/Dockerfile.web
     container_name: chess-review-web
     restart: unless-stopped
-    mem_limit: 96m
+    mem_limit: 64m
+    logging: *default-logging
     networks:
-      - proxy-network
+      - chess-edge
 
   api:
     build:
@@ -16,11 +45,13 @@ services:
     container_name: chess-review-api
     restart: unless-stopped
     mem_limit: 256m
+    logging: *default-logging
     depends_on:
       postgres-chess:
         condition: service_healthy
     environment:
       NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=192
       HOST: 0.0.0.0
       PORT: 3000
       DATABASE_URL: postgres://${POSTGRES_USER:-chess}:${POSTGRES_PASSWORD}@postgres-chess:5432/${POSTGRES_DB:-chess_review}
@@ -43,14 +74,15 @@ services:
       OPENAI_OAUTH_TOKEN_URL: ${OPENAI_OAUTH_TOKEN_URL:-https://auth.openai.com/oauth/token}
       OPENAI_OAUTH_SCOPES: ${OPENAI_OAUTH_SCOPES:-openid profile model.request}
     networks:
-      - proxy-network
+      - chess-edge
       - chess-internal
 
   postgres-chess:
     image: postgres:17-alpine
     container_name: chess-review-postgres
     restart: unless-stopped
-    mem_limit: 448m
+    mem_limit: 256m
+    logging: *default-logging
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-chess}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -58,18 +90,24 @@ services:
     command:
       - postgres
       - -c
-      - shared_buffers=128MB
+      - shared_buffers=64MB
       - -c
-      - max_connections=30
+      - effective_cache_size=192MB
       - -c
-      - work_mem=4MB
+      - max_connections=20
       - -c
-      - maintenance_work_mem=32MB
+      - work_mem=2MB
+      - -c
+      - maintenance_work_mem=16MB
+      - -c
+      - wal_buffers=2MB
+      - -c
+      - checkpoint_completion_target=0.9
     volumes:
       - postgres_chess_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-chess} -d ${POSTGRES_DB:-chess_review}"]
-      interval: 10s
+      interval: 15s
       timeout: 5s
       retries: 5
     networks:
@@ -77,9 +115,10 @@ services:
 
 volumes:
   postgres_chess_data:
+  caddy_data:
+  caddy_config:
 
 networks:
-  proxy-network:
-    external: true
+  chess-edge:
   chess-internal:
     internal: true

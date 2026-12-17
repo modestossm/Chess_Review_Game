@@ -1,5 +1,6 @@
 FROM node:24-alpine AS builder
 WORKDIR /app
+ENV NODE_OPTIONS="--max-old-space-size=768"
 
 RUN corepack enable
 
@@ -10,7 +11,7 @@ COPY packages/chess-core/package.json ./packages/chess-core/package.json
 COPY packages/engine-adapter/package.json ./packages/engine-adapter/package.json
 COPY packages/review-core/package.json ./packages/review-core/package.json
 
-RUN pnpm install --frozen-lockfile
+RUN pnpm install --frozen-lockfile --network-concurrency=4
 
 COPY apps/server ./apps/server
 COPY packages ./packages

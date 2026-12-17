@@ -1,0 +1,21 @@
+# Caddyfile para deploy em VPS dedicada (ex.: Google Cloud e2-micro).
+# Defina DOMAIN=chess.seudominio.com no arquivo .env antes de subir.
+{$DOMAIN} {
+    encode gzip zstd
+
+    handle /api/* {
+        reverse_proxy api:3000
+    }
+
+    handle /health {
+        reverse_proxy api:3000
+    }
+
+    handle /ws/* {
+        reverse_proxy api:3000
+    }
+
+    handle {
+        reverse_proxy web:80
+    }
+}
