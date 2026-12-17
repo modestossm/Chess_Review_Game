@@ -11,7 +11,7 @@
         reverse_proxy api:3000
     }
 
-    handle /ws/* {
+    handle /ws* {
         reverse_proxy api:3000
     }
 
