@@ -1167,9 +1167,9 @@ export function OnlineView({
     : '';
 
   return (
-    <div className="h-full min-h-0 flex flex-col xl:grid xl:grid-cols-[minmax(0,min(880px,calc(100dvh-100px)))_380px] gap-2 xl:gap-4 items-center xl:items-stretch justify-start xl:justify-center overflow-hidden">
+    <div className="h-full min-h-0 flex flex-col lg:grid lg:grid-cols-[minmax(0,min(880px,calc(100dvh-180px)))_minmax(320px,380px)] lg:grid-rows-[minmax(0,auto)] lg:content-center gap-2 lg:gap-4 items-center lg:items-stretch justify-start lg:justify-center overflow-hidden">
       {/* Board column */}
-      <div className="w-full max-w-[calc(100dvh-230px)] xl:max-w-none flex flex-col gap-1.5 shrink-0">
+      <div className="w-full max-w-[calc(100dvh-230px)] lg:max-w-none flex flex-col gap-1.5 shrink-0">
         <div className="px-2 sm:px-0 flex items-center justify-between gap-2">
           <div className="flex-1 min-w-0">
             <PlayerBar
@@ -1244,8 +1244,8 @@ export function OnlineView({
       </div>
 
       {/* Match sidebar */}
-      <div className="w-full px-2 sm:px-0 flex-1 min-h-0 flex flex-col gap-1.5 xl:gap-2 overflow-y-auto xl:overflow-hidden">
-        <div className="rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-2 xl:p-3 space-y-1.5 xl:space-y-2 shrink-0">
+      <div className="w-full px-2 sm:px-0 flex-1 min-h-0 flex flex-col gap-1.5 lg:gap-2 overflow-y-auto lg:overflow-hidden">
+        <div className="rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-2 lg:p-3 space-y-1.5 lg:space-y-2 shrink-0">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 min-w-0">
               <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 shrink-0">
@@ -1260,7 +1260,7 @@ export function OnlineView({
                 type="button"
                 onClick={() => setMovesModalOpen(true)}
                 title={t.online.movesBtn}
-                className="xl:hidden inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-xs font-medium cursor-pointer"
+                className="lg:hidden inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-xs font-medium cursor-pointer"
               >
                 <ListOrdered className="w-3.5 h-3.5" />
                 <span>({match.moves.length})</span>
@@ -1328,14 +1328,14 @@ export function OnlineView({
           )}
 
           {match.status === 'in_progress' && (
-            <p className="hidden xl:block text-[11px] text-stone-500 dark:text-stone-400">
+            <p className="hidden lg:block text-[11px] text-stone-500 dark:text-stone-400">
               {premove ? t.online.premoveHint : t.online.evalDisabledHint}
             </p>
           )}
         </div>
 
         {/* Move list (desktop inline; mobile uses modal) */}
-        <div className="hidden xl:block flex-1 min-h-0 rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-2 overflow-y-auto">
+        <div className="hidden lg:block flex-1 min-h-0 rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-2 overflow-y-auto">
           <MoveList
             moves={match.moves}
             activePly={displayedMoveIndex}
@@ -1346,7 +1346,7 @@ export function OnlineView({
 
         {/* Controls / Post-match actions */}
         {(match.status === 'in_progress' || isGameEnded) && (
-          <div className="rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-2 xl:p-3 space-y-2 shrink-0">
+          <div className="rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-2 lg:p-3 space-y-2 shrink-0">
           {match.status === 'in_progress' && myColor && (
             <>
               {match.drawOfferFrom && match.drawOfferFrom !== myColor && (
@@ -1471,7 +1471,7 @@ export function OnlineView({
       {/* Mobile Moves Modal */}
       {movesModalOpen && (
         <div
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-3 xl:hidden"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-3 lg:hidden"
           onClick={() => setMovesModalOpen(false)}
         >
           <div
