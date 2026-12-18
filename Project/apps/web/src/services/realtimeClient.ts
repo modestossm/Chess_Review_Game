@@ -364,6 +364,7 @@ export class RealtimeSocket {
     msg:
       | { type: 'ping' }
       | { type: 'room:join'; roomCode: string }
+      | { type: 'room:leave'; roomCode?: string }
       | { type: 'queue:join'; timeControlKey: Exclude<TimeControlKey, 'unlimited'> }
       | { type: 'queue:leave' }
       | { type: 'move'; roomCode: string; from: Square; to: Square; promotion?: PieceType }

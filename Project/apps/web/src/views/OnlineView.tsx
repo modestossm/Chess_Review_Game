@@ -130,6 +130,8 @@ export function OnlineView({
   const [myOpenRooms, setMyOpenRooms] = useState<OnlineMatchState[]>([]);
   const [movesModalOpen, setMovesModalOpen] = useState<boolean>(false);
   const [match, setMatch] = useState<OnlineMatchState | null>(null);
+  const matchRoomCodeRef = useRef<string | null>(null);
+  matchRoomCodeRef.current = match?.roomCode ?? null;
   const [inspectPly, setInspectPly] = useState<number | null>(null);
   const [flippedOverride, setFlippedOverride] = useState<boolean | null>(null);
   const [premove, setPremove] = useState<BoardArrow | null>(null);
@@ -155,6 +157,9 @@ export function OnlineView({
   useEffect(() => {
     if (exitSignal !== lastExitSignalRef.current) {
       lastExitSignalRef.current = exitSignal;
+      if (matchRoomCodeRef.current) {
+        socketRef.current?.send({ type: 'room:leave', roomCode: matchRoomCodeRef.current });
+      }
       saveActiveOnlineRoomCode(null);
       setPremove(null);
       setDisconnectGraceSec(null);
@@ -250,6 +255,13 @@ export function OnlineView({
           return;
         }
         if (msg.type === 'match:state') {
+          const activeCode = matchRoomCodeRef.current;
+          if (activeCode && msg.match.roomCode !== activeCode) {
+            return;
+          }
+          if (!activeCode && msg.match.status === 'aborted') {
+            return;
+          }
           setMatch(msg.match);
           setInspectPly(null);
           setErrorMsg(null);
@@ -259,14 +271,21 @@ export function OnlineView({
           return;
         }
         if (msg.type === 'player:disconnected') {
+          if (matchRoomCodeRef.current && msg.roomCode !== matchRoomCodeRef.current) {
+            return;
+          }
           setDisconnectGraceSec(Math.max(1, Math.ceil(msg.graceMs / 1000)));
           return;
         }
         if (msg.type === 'player:reconnected') {
+          if (matchRoomCodeRef.current && msg.roomCode !== matchRoomCodeRef.current) {
+            return;
+          }
           setDisconnectGraceSec(null);
           return;
         }
         if (msg.type === 'rematch:created') {
+          matchRoomCodeRef.current = msg.roomCode;
           setDisconnectGraceSec(null);
           setFlippedOverride(null);
           setInspectPly(null);
@@ -1276,6 +1295,7 @@ export function OnlineView({
               <button
                 type="button"
                 onClick={() => {
+                  socketRef.current?.send({ type: 'room:leave', roomCode: match.roomCode });
                   saveActiveOnlineRoomCode(null);
                   setPremove(null);
                   setDisconnectGraceSec(null);
