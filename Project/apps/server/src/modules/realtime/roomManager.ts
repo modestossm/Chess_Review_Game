@@ -895,7 +895,56 @@ export class RealtimeRoomManager {
     }
   }
 
+  private detachSocketFromOtherRooms(
+    socket: RealtimeSocketLike,
+    participant: ParticipantIdentity,
+    keepRoomCode: string | null,
+  ): void {
+    const key = participantKey(participant);
+    const joinedCodes = this.socketRooms.get(socket);
+    if (!joinedCodes) return;
+    for (const prevCode of Array.from(joinedCodes)) {
+      if (keepRoomCode && prevCode === keepRoomCode) continue;
+      joinedCodes.delete(prevCode);
+      const prevRoom = this.roomsByCode.get(prevCode);
+      if (prevRoom) {
+        const set = prevRoom.sockets.get(key);
+        if (set) {
+          set.delete(socket);
+          if (set.size === 0) {
+            prevRoom.sockets.delete(key);
+          }
+        }
+      }
+    }
+  }
+
+  handleLeaveRoomSocket(
+    socket: RealtimeSocketLike,
+    participant: ParticipantIdentity,
+    rawCode?: string,
+  ): void {
+    if (!rawCode) {
+      this.detachSocketFromOtherRooms(socket, participant, null);
+      return;
+    }
+    const code = rawCode.trim().toUpperCase();
+    const key = participantKey(participant);
+    this.socketRooms.get(socket)?.delete(code);
+    const room = this.roomsByCode.get(code);
+    if (room) {
+      const set = room.sockets.get(key);
+      if (set) {
+        set.delete(socket);
+        if (set.size === 0) {
+          room.sockets.delete(key);
+        }
+      }
+    }
+  }
+
   private attachSocketToRoom(socket: RealtimeSocketLike, room: ActiveRoom, participant: ParticipantIdentity): void {
+    this.detachSocketFromOtherRooms(socket, participant, room.roomCode);
     const key = participantKey(participant);
     let set = room.sockets.get(key);
     if (!set) {
@@ -1337,7 +1386,7 @@ export class RealtimeRoomManager {
     await this.persistRoom(room);
 
     // Move connected sockets from old room into new room automatically
-    for (const [pKey, socketSet] of room.sockets.entries()) {
+    for (const [pKey, socketSet] of Array.from(room.sockets.entries())) {
       const seatParticipant =
         nextRoom.white.key === pKey
           ? nextRoom.white.participant
@@ -1345,12 +1394,12 @@ export class RealtimeRoomManager {
             ? nextRoom.black.participant
             : null;
       if (!seatParticipant) continue;
-      for (const s of socketSet) {
+      for (const s of Array.from(socketSet)) {
         this.attachSocketToRoom(s, nextRoom, seatParticipant);
       }
     }
 
-    this.broadcastRoom(room, {
+    this.broadcastRoom(nextRoom, {
       type: 'rematch:created',
       roomCode: nextRoom.roomCode,
       match: this.toSnapshot(nextRoom),

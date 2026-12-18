@@ -33,6 +33,10 @@ const wsClientMessageSchema = z.discriminatedUnion('type', [
     roomCode: z.string().trim().min(4).max(16),
   }),
   z.object({
+    type: z.literal('room:leave'),
+    roomCode: z.string().trim().min(4).max(16).optional(),
+  }),
+  z.object({
     type: z.literal('queue:join'),
     timeControlKey: z.enum(['1+0', '2+1', '3+2', '5+0', '10+0', '15+10']),
   }),
@@ -274,6 +278,9 @@ export function registerRealtimeRoutes(
             break;
           case 'room:join':
             await deps.roomManager.handleJoinRoomSocket(socket, participant, msg.roomCode);
+            break;
+          case 'room:leave':
+            deps.roomManager.handleLeaveRoomSocket(socket, participant, msg.roomCode);
             break;
           case 'queue:join':
             await deps.roomManager.handleJoinQueue(socket, participant, msg.timeControlKey);
