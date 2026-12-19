@@ -82,139 +82,230 @@ export function ReviewStatsCard({
 
   const { white, black } = getReviewCategorySummaries(review);
   const hasPhases = Boolean(review.phaseAccuracyWhite && review.phaseAccuracyBlack);
+  const accuracyDiff = Number((review.accuracyWhite - review.accuracyBlack).toFixed(1));
+  const absAccuracyDiff = Math.abs(accuracyDiff);
+  const whiteLeadsAccuracy = accuracyDiff > 0;
+  const blackLeadsAccuracy = accuracyDiff < 0;
 
   return (
     <div
       data-testid={testId}
       className={`rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/90 dark:bg-stone-950/70 text-left ${
-        isSidebar ? 'px-2 py-1.5 space-y-1' : 'p-3.5 space-y-2.5'
+        isSidebar
+          ? 'h-full flex flex-col px-2.5 py-1.5 gap-1 overflow-y-auto'
+          : 'p-3.5 space-y-2.5'
       }`}
     >
-        {/* 3-Column Player Accuracy Header */}
-        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
-          <div
-            className={`rounded-lg bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 flex flex-col justify-center min-w-0 ${
-              isSidebar ? 'px-2 py-0.5' : 'px-2.5 py-2'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-1.5 min-w-0">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span className="h-3 w-3 rounded-sm bg-stone-100 border border-stone-400 shrink-0" />
-                <span
-                  className={`font-medium text-stone-700 dark:text-stone-200 truncate ${
-                    isSidebar ? 'text-xs' : 'text-[11px]'
-                  }`}
-                >
-                  {whiteLabel ?? t.review.filterWhite}
-                </span>
-              </div>
-              <span
-                data-testid="accuracy-white-stat"
-                className="font-bold font-mono text-stone-900 dark:text-stone-50 shrink-0 text-sm"
-              >
-                {review.accuracyWhite}%
-              </span>
-            </div>
-            {review.estimatedRatingWhite !== undefined && (
-              <div
-                data-testid="estimated-rating-white"
-                title={t.review.estimatedRatingTooltip}
-                className={`flex items-center justify-between text-stone-500 dark:text-stone-400 ${
-                  isSidebar ? 'text-[11px] leading-tight' : 'mt-0.5 text-[10px]'
-                }`}
-              >
-                <span>{t.review.estimatedRating}</span>
-                <span className="font-mono font-semibold text-stone-700 dark:text-stone-300">
-                  ~{review.estimatedRatingWhite}
-                </span>
-              </div>
-            )}
-          </div>
-
-          <div className="text-center px-1 shrink-0">
-            <p
-              className={`font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400 leading-tight ${
-                isSidebar ? 'text-[11px]' : 'text-[10px]'
-              }`}
-            >
+        {/* Unified Top Meta Strip */}
+        <div className="shrink-0 flex items-center justify-between gap-2 px-0.5 leading-none">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
               {t.review.accuracy}
-            </p>
-            <p
-              className={`font-mono text-stone-400 leading-tight ${
-                isSidebar ? 'text-[11px]' : 'text-[10px]'
+            </span>
+            <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 text-stone-600 dark:text-stone-400">
+              D{review.depth}
+            </span>
+          </div>
+          {absAccuracyDiff >= 0.1 && (
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-stone-500 dark:text-stone-400 tabular-nums shrink-0">
+              <span
+                className={`w-2.5 h-2.5 rounded-sm border shrink-0 ${
+                  whiteLeadsAccuracy
+                    ? 'bg-stone-100 border-stone-400'
+                    : 'bg-stone-800 border-stone-600'
+                }`}
+              />
+              +{absAccuracyDiff.toFixed(1)}%
+            </span>
+          )}
+        </div>
+
+        {/* 2-Column Symmetrical Player Scoreboard */}
+        <div className="shrink-0 grid grid-cols-2 gap-2">
+          {[
+            {
+              key: 'white',
+              swatchClass: 'bg-stone-100 border-stone-400',
+              label: whiteLabel ?? t.review.filterWhite,
+              sideName: t.review.filterWhite,
+              accuracy: review.accuracyWhite,
+              estimatedRating: review.estimatedRatingWhite,
+              leads: whiteLeadsAccuracy,
+              accuracyTestId: 'accuracy-white-stat',
+              ratingTestId: 'estimated-rating-white',
+            },
+            {
+              key: 'black',
+              swatchClass: 'bg-stone-800 border-stone-600',
+              label: blackLabel ?? t.review.filterBlack,
+              sideName: t.review.filterBlack,
+              accuracy: review.accuracyBlack,
+              estimatedRating: review.estimatedRatingBlack,
+              leads: blackLeadsAccuracy,
+              accuracyTestId: 'accuracy-black-stat',
+              ratingTestId: 'estimated-rating-black',
+            },
+          ].map((player) => (
+            <div
+              key={player.key}
+              className={`rounded-md bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 flex flex-col min-w-0 transition-colors ${
+                isSidebar ? 'px-2 py-1 gap-0.5' : 'p-2.5 gap-2'
               }`}
             >
-              D{review.depth}
-            </p>
-          </div>
+              <div className="flex items-center justify-between gap-1.5 min-w-0">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className={`h-3 w-3 rounded-sm border shrink-0 ${player.swatchClass}`} />
+                  <span className="text-xs font-semibold text-stone-800 dark:text-stone-100 truncate">
+                    {player.label}
+                  </span>
+                </div>
+                {player.estimatedRating !== undefined && (
+                  <span
+                    data-testid={player.ratingTestId}
+                    title={t.review.estimatedRatingTooltip}
+                    className="text-[10px] sm:text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded-md bg-stone-100 dark:bg-stone-950 border border-stone-200 dark:border-stone-800 text-stone-600 dark:text-stone-300 tabular-nums shrink-0 leading-none"
+                  >
+                    Est. ~{player.estimatedRating}
+                  </span>
+                )}
+              </div>
 
-          <div
-            className={`rounded-lg bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 flex flex-col justify-center min-w-0 ${
-              isSidebar ? 'px-2 py-0.5' : 'px-2.5 py-2'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-1.5 min-w-0">
-              <span
-                data-testid="accuracy-black-stat"
-                className="font-bold font-mono text-stone-900 dark:text-stone-50 shrink-0 text-sm"
-              >
-                {review.accuracyBlack}%
-              </span>
-              <div className="flex items-center gap-1.5 min-w-0 justify-end">
+              <div className="flex items-baseline justify-between gap-1.5">
                 <span
-                  className={`font-medium text-stone-700 dark:text-stone-200 truncate ${
-                    isSidebar ? 'text-xs' : 'text-[11px]'
+                  data-testid={player.accuracyTestId}
+                  className={`font-bold font-mono tracking-tight tabular-nums leading-none ${
+                    isSidebar ? 'text-base' : 'text-xl'
+                  } ${
+                    player.leads
+                      ? 'text-stone-950 dark:text-stone-50'
+                      : 'text-stone-600 dark:text-stone-300'
                   }`}
                 >
-                  {blackLabel ?? t.review.filterBlack}
+                  {player.accuracy}%
                 </span>
-                <span className="h-3 w-3 rounded-sm bg-stone-800 border border-stone-600 shrink-0" />
+                <span className="text-[11px] text-stone-400 dark:text-stone-500 hidden sm:inline truncate">
+                  {player.sideName}
+                </span>
+              </div>
+
+              <div className="w-full h-1 rounded-full bg-stone-100 dark:bg-stone-950 overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all ${
+                    player.leads
+                      ? 'bg-stone-700 dark:bg-stone-200'
+                      : 'bg-stone-300 dark:bg-stone-600'
+                  }`}
+                  style={{ width: `${Math.min(100, Math.max(0, player.accuracy))}%` }}
+                />
               </div>
             </div>
-            {review.estimatedRatingBlack !== undefined && (
-              <div
-                data-testid="estimated-rating-black"
-                title={t.review.estimatedRatingTooltip}
-                className={`flex items-center justify-between text-stone-500 dark:text-stone-400 ${
-                  isSidebar ? 'text-[11px] leading-tight' : 'mt-0.5 text-[10px]'
-                }`}
-              >
-                <span className="font-mono font-semibold text-stone-700 dark:text-stone-300">
-                  ~{review.estimatedRatingBlack}
-                </span>
-                <span>{t.review.estimatedRating}</span>
-              </div>
-            )}
-          </div>
+          ))}
         </div>
 
         {/* Phase Accuracies (Opening / Middlegame / Endgame) */}
         {hasPhases && (
-          <div
-            data-testid="phase-accuracy-row"
-            className={`grid grid-cols-3 gap-1.5 text-center ${
-              isSidebar ? 'text-[11px]' : 'text-[10px]'
-            }`}
-          >
+          <div data-testid="phase-accuracy-row" className="shrink-0 grid grid-cols-3 gap-1.5 sm:gap-2">
             {(['opening', 'middlegame', 'endgame'] as const).map((phase) => {
               const wVal = review.phaseAccuracyWhite?.[phase];
               const bVal = review.phaseAccuracyBlack?.[phase];
+              const hasBoth =
+                wVal !== null && wVal !== undefined && bVal !== null && bVal !== undefined;
+              const diff = hasBoth ? Number((wVal - bVal).toFixed(1)) : null;
+              const absDiff = diff !== null ? Math.abs(diff) : 0;
+              const whiteLagDrop = hasBoth && wVal < 80 && bVal - wVal >= 8;
+              const blackLagDrop = hasBoth && bVal < 80 && wVal - bVal >= 8;
+              const hasCriticalDrop = whiteLagDrop || blackLagDrop;
+              const whiteWinsPhase = hasBoth && wVal > bVal;
+              const blackWinsPhase = hasBoth && bVal > wVal;
+
+              const badgeSwatchClass = hasCriticalDrop
+                ? whiteLagDrop
+                  ? 'bg-stone-100 border-stone-400'
+                  : 'bg-stone-800 border-stone-600'
+                : whiteWinsPhase
+                  ? 'bg-stone-100 border-stone-400'
+                  : 'bg-stone-800 border-stone-600';
+
+              const phaseSides = [
+                {
+                  key: 'w',
+                  val: wVal,
+                  swatchClass: 'bg-stone-100 border-stone-400',
+                  wins: whiteWinsPhase,
+                },
+                {
+                  key: 'b',
+                  val: bVal,
+                  swatchClass: 'bg-stone-800 border-stone-600',
+                  wins: blackWinsPhase,
+                },
+              ];
+
               return (
                 <div
                   key={phase}
-                  className={`rounded-md bg-white/80 dark:bg-stone-900/80 border border-stone-200 dark:border-stone-800 ${
-                    isSidebar
-                      ? 'px-1.5 py-0.5 flex items-center justify-between gap-1 text-[10px] leading-tight'
-                      : 'px-1.5 py-1'
+                  className={`rounded-md bg-white/90 dark:bg-stone-900/90 border border-stone-200 dark:border-stone-800 flex flex-col min-w-0 ${
+                    isSidebar ? 'px-2 py-1 gap-1' : 'p-2 sm:p-2.5 gap-1.5'
                   }`}
                 >
-                  <div className="font-semibold text-stone-500 dark:text-stone-400 truncate">
-                    {t.review.phases[phase]}
+                  <div className="flex items-center justify-between gap-1 min-w-0 leading-none">
+                    <span className="text-[11px] font-semibold text-stone-500 dark:text-stone-400 truncate">
+                      {t.review.phases[phase]}
+                    </span>
+                    {diff !== null && absDiff >= 0.1 && (
+                      <span
+                        className={`inline-flex items-center gap-1 text-[10px] font-mono font-medium tabular-nums shrink-0 hidden sm:inline-flex ${
+                          hasCriticalDrop
+                            ? 'text-amber-600/80 dark:text-amber-400/75'
+                            : 'text-stone-400 dark:text-stone-500'
+                        }`}
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-[2px] border shrink-0 ${badgeSwatchClass}`} />
+                        {hasCriticalDrop ? `-${absDiff.toFixed(1)}%` : `+${absDiff.toFixed(1)}%`}
+                      </span>
+                    )}
                   </div>
-                  <div className="font-mono font-bold text-stone-800 dark:text-stone-200 shrink-0">
-                    {wVal !== null && wVal !== undefined ? `${wVal}%` : '—'}
-                    <span className="text-stone-400 mx-0.5">/</span>
-                    {bVal !== null && bVal !== undefined ? `${bVal}%` : '—'}
+
+                  <div className="flex flex-col gap-1">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-1 text-[11px] font-mono tabular-nums leading-tight">
+                      {phaseSides.map((side) => (
+                        <span
+                          key={side.key}
+                          className={`inline-flex items-center gap-1 ${
+                            side.wins
+                              ? 'font-bold text-stone-900 dark:text-stone-100'
+                              : 'font-medium text-stone-500 dark:text-stone-400'
+                          }`}
+                        >
+                          <span className={`w-2 h-2 rounded-sm border shrink-0 ${side.swatchClass}`} />
+                          {side.val !== null && side.val !== undefined ? `${side.val}%` : '—'}
+                        </span>
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1">
+                      {phaseSides.map((side) => (
+                        <div
+                          key={side.key}
+                          className="w-full h-1 rounded-full bg-stone-100 dark:bg-stone-950 overflow-hidden"
+                        >
+                          <div
+                            className={`h-full rounded-full ${
+                              side.wins
+                                ? 'bg-stone-600 dark:bg-stone-300'
+                                : 'bg-stone-300 dark:bg-stone-700'
+                            }`}
+                            style={{
+                              width: `${
+                                side.val !== null && side.val !== undefined
+                                  ? Math.min(100, Math.max(0, side.val))
+                                  : 0
+                              }%`,
+                            }}
+                          />
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 </div>
               );
@@ -223,7 +314,11 @@ export function ReviewStatsCard({
         )}
 
         {/* 3-Column Category Breakdown: [White Count] | [Icon + Category] | [Black Count] */}
-        <div className="grid grid-cols-[1fr_auto_1fr] gap-x-2 divide-y divide-stone-200/70 dark:divide-stone-800/70">
+        <div
+          className={`grid grid-cols-[1fr_auto_1fr] gap-x-2 divide-y divide-stone-200/70 dark:divide-stone-800/70 ${
+            isSidebar ? 'flex-1 min-h-0 auto-rows-fr' : ''
+          }`}
+        >
           {MOVE_CATEGORY_ORDER.map((category) => {
             const visual = CATEGORY_VISUALS[category];
             const whiteCount = white[category];
@@ -243,13 +338,18 @@ export function ReviewStatsCard({
               }
             };
 
+            const activePillStyle = {
+              backgroundColor: `${visual.hex}20`,
+              boxShadow: `inset 0 0 0 1px ${visual.hex}55`,
+            };
+
             return (
               <div
                 key={category}
                 data-testid={`stat-row-${category}`}
                 className={`col-span-3 grid grid-cols-subgrid items-center transition-colors ${
-                  isSidebar ? 'py-[1px] text-[11px] leading-tight' : 'py-1.5 text-xs'
-                } ${isRowActive ? 'bg-stone-200/65 dark:bg-stone-800/65 rounded' : ''}`}
+                  isSidebar ? 'py-0.5 text-xs leading-tight' : 'py-1.5 text-xs'
+                } ${isRowActive ? 'bg-stone-200/60 dark:bg-white/[0.05] rounded-md' : ''}`}
               >
                 {onSelectFilter ? (
                   <button
@@ -258,11 +358,12 @@ export function ReviewStatsCard({
                     disabled={whiteCount === 0}
                     title={whiteCount > 0 ? t.review.filterByCategoryHint : undefined}
                     onClick={() => toggleFilter('w')}
-                    className={`w-full rounded px-1 text-center font-mono font-bold tabular-nums transition ${
+                    style={isWhiteActive ? activePillStyle : undefined}
+                    className={`w-full rounded-md px-1.5 py-0.5 text-center font-mono font-bold tabular-nums transition ${
                       whiteCount > 0
-                        ? `${visual.textClass} cursor-pointer hover:bg-stone-200/80 dark:hover:bg-stone-700/60`
+                        ? `${visual.textClass} cursor-pointer hover:bg-stone-200/80 dark:hover:bg-white/[0.07]`
                         : 'text-stone-400 dark:text-stone-600 cursor-default'
-                    } ${isWhiteActive ? 'ring-1 ring-emerald-500/80 bg-emerald-500/15' : ''}`}
+                    }`}
                   >
                     {whiteCount}
                   </button>
@@ -284,21 +385,28 @@ export function ReviewStatsCard({
                     disabled={totalCount === 0}
                     title={totalCount > 0 ? t.review.filterByCategoryHint : undefined}
                     onClick={() => toggleFilter('all')}
-                    className={`flex items-center whitespace-nowrap gap-2 rounded px-1.5 transition ${
+                    style={isAllActive ? activePillStyle : undefined}
+                    className={`flex items-center whitespace-nowrap gap-2 rounded-full pl-1 pr-2.5 py-0.5 transition ${
                       totalCount > 0
-                        ? 'cursor-pointer hover:bg-stone-200/80 dark:hover:bg-stone-700/60'
+                        ? 'cursor-pointer hover:bg-stone-200/80 dark:hover:bg-white/[0.07]'
                         : 'opacity-70 cursor-default'
-                    } ${isAllActive ? 'ring-1 ring-emerald-500/80 bg-emerald-500/15' : ''}`}
+                    }`}
                   >
                     <span
                       data-testid={`stat-icon-${category}`}
                       className={`inline-flex items-center justify-center rounded-full font-extrabold text-white leading-none shrink-0 tracking-tighter ${
-                        isSidebar ? 'w-4 h-4 text-[9px]' : 'w-5 h-5 text-[10px]'
+                        isSidebar ? 'w-[18px] h-[18px] text-[9px]' : 'w-5 h-5 text-[10px]'
                       } ${visual.bgClass}`}
                     >
                       <CategorySymbol category={category} />
                     </span>
-                    <span className="font-medium text-stone-700 dark:text-stone-200 text-left">
+                    <span
+                      className={`text-left ${
+                        isAllActive
+                          ? `font-bold ${visual.textClass}`
+                          : 'font-medium text-stone-700 dark:text-stone-200'
+                      }`}
+                    >
                       {t.review.categories[category]}
                     </span>
                   </button>
@@ -310,7 +418,7 @@ export function ReviewStatsCard({
                     <span
                       data-testid={`stat-icon-${category}`}
                       className={`inline-flex items-center justify-center rounded-full font-extrabold text-white leading-none shrink-0 tracking-tighter ${
-                        isSidebar ? 'w-4 h-4 text-[9px]' : 'w-5 h-5 text-[10px]'
+                        isSidebar ? 'w-[18px] h-[18px] text-[9px]' : 'w-5 h-5 text-[10px]'
                       } ${visual.bgClass}`}
                     >
                       <CategorySymbol category={category} />
@@ -328,11 +436,12 @@ export function ReviewStatsCard({
                     disabled={blackCount === 0}
                     title={blackCount > 0 ? t.review.filterByCategoryHint : undefined}
                     onClick={() => toggleFilter('b')}
-                    className={`w-full rounded px-1 text-center font-mono font-bold tabular-nums transition ${
+                    style={isBlackActive ? activePillStyle : undefined}
+                    className={`w-full rounded-md px-1.5 py-0.5 text-center font-mono font-bold tabular-nums transition ${
                       blackCount > 0
-                        ? `${visual.textClass} cursor-pointer hover:bg-stone-200/80 dark:hover:bg-stone-700/60`
+                        ? `${visual.textClass} cursor-pointer hover:bg-stone-200/80 dark:hover:bg-white/[0.07]`
                         : 'text-stone-400 dark:text-stone-600 cursor-default'
-                    } ${isBlackActive ? 'ring-1 ring-emerald-500/80 bg-emerald-500/15' : ''}`}
+                    }`}
                   >
                     {blackCount}
                   </button>

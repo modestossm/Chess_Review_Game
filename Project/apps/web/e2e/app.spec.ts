@@ -434,17 +434,58 @@ test.describe('Chess Review Game Stage 1 E2E', () => {
     page,
   }) => {
     await page.route('**/chat/completions', async (route) => {
+      const reqBody = (route.request().postDataJSON?.() ?? {}) as {
+        response_format?: { type?: string };
+      };
+      const isJson = reqBody.response_format?.type === 'json_object';
+      const content = isJson
+        ? JSON.stringify({
+            headline: 'Miniatura tática fulminante (Mate de Légal)',
+            characterTags: ['Tática', 'Mate'],
+            executiveSummary: 'Brancas puniram a cravada prematura com sacrifício de dama.',
+            phases: [
+              {
+                phase: 'opening',
+                verdict: 'Vitória rápida',
+                narrative: 'Desenvolvimento ativo levou ao mate.',
+                keyLesson: 'Atenção ao ponto f7 antes do roque.',
+              },
+            ],
+            decisiveMoments: [
+              {
+                ply: 10,
+                type: 'decisive_blunder',
+                title: '5... Bxd1?',
+                impact: 'Abriu caminho para mate forçado em dois lances.',
+                betterIdea: 'Nxe5',
+              },
+            ],
+            moveNotes: [
+              {
+                ply: 9,
+                contextNote: 'Inicia a armadilha tática contra f7.',
+                connectionToGame: 'Preparou o mate final.',
+              },
+            ],
+            references: {
+              openingNote: 'Abertura Italiana clássica.',
+              techniques: [],
+              historicalGames: [],
+            },
+            studyPlan: [
+              {
+                title: 'Padrões de mate em f7',
+                reason: 'Reconhecer sacrifícios clássicos.',
+                focusArea: 'tactics',
+              },
+            ],
+          })
+        : 'No contexto da partida, Cf3 desenvolve com iniciativa e prepara a pressão central.';
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
-          choices: [
-            {
-              message: {
-                content: 'Lance analisado pelo Coach com base nos dados do Stockfish.',
-              },
-            },
-          ],
+          choices: [{ message: { content } }],
         }),
       });
     });
@@ -522,8 +563,9 @@ test.describe('Chess Review Game Stage 1 E2E', () => {
     const headerHeight0 = await getChartHeaderHeight();
     expect(headerHeight0).toBeLessThanOrEqual(40);
     await expect(page.getByTestId('coach-card')).toBeVisible();
-    await expect(page.getByTestId('ai-response-box')).toBeVisible();
+    await expect(page.getByTestId('ai-response-box')).toHaveCount(0);
     await expect(page.getByTestId('move-local-explanation')).toBeVisible();
+    await expect(page.getByTestId('review-mode-switch')).toBeVisible();
 
     // EvalChart sits above Coach card and Coach card aligns with bottom of step buttons on desktop
     const evalChartTop = await page
@@ -548,35 +590,6 @@ test.describe('Chess Review Game Stage 1 E2E', () => {
         });
       expect(Math.abs(stepBottom - dockBox.bottom)).toBeLessThanOrEqual(2);
       expect(coachBox.bottom).toBeLessThanOrEqual(dockBox.top + 1);
-
-      const aiResponseBox = await page
-        .getByTestId('ai-response-box')
-        .evaluate((el) => el.getBoundingClientRect());
-      expect(aiResponseBox.height).toBeGreaterThanOrEqual(48);
-
-      const questionFormBox = await page
-        .getByTestId('ai-question-form')
-        .evaluate((el) => el.getBoundingClientRect());
-      expect(questionFormBox.bottom).toBeLessThanOrEqual(coachBox.bottom + 1);
-      await expect(page.getByTestId('ai-explain-key-moments-btn')).toBeVisible();
-    } else {
-      await expect(page.getByTestId('ai-explain-key-moments-btn')).toHaveCount(0);
-      await expect(page.getByTestId('ai-explain-move-btn')).toBeVisible();
-      const headerBox = await page
-        .getByTestId('coach-card-header')
-        .evaluate((el) => {
-          const r = el.getBoundingClientRect();
-          return { top: r.top, left: r.left, width: r.width, height: r.height };
-        });
-      const btnBox = await page
-        .getByTestId('ai-explain-move-btn')
-        .evaluate((el) => {
-          const r = el.getBoundingClientRect();
-          return { top: r.top, right: r.right };
-        });
-      expect(headerBox.height).toBeLessThanOrEqual(34);
-      expect(Math.abs(btnBox.top - headerBox.top)).toBeLessThanOrEqual(8);
-      expect(btnBox.right).toBeGreaterThan(headerBox.left + headerBox.width * 0.6);
     }
 
     // Starts at ply 0 (initial position)
@@ -786,25 +799,41 @@ test.describe('Chess Review Game Stage 1 E2E', () => {
     ]);
     expect(download.suggestedFilename()).toMatch(/^review-.*\.pgn$/);
 
-    // Configure custom AI endpoint in modal and request AI explanation
+    // Configure custom AI endpoint in modal and switch to dedicated holistic AI Review tab
     await page.getByTestId('ai-settings-btn').click();
     await expect(page.getByTestId('ai-config-modal')).toBeVisible();
     await page.getByTestId('ai-provider-select').selectOption('custom');
     await page.getByTestId('ai-base-url-input').fill('https://mock-ai.local/v1');
-    await page.getByTestId('ai-model-input').fill('mock-coach');
     await page.getByTestId('ai-config-save-btn').click();
 
-    await page.getByTestId('ai-explain-move-btn').click();
-    await expect(page.getByTestId('ai-move-explanation')).toBeVisible();
-    await expect(page.getByTestId('ai-generated-badge')).toBeVisible();
+    await page.getByTestId('review-tab-ai').click();
+    await expect(page.getByTestId('ai-review-panel')).toBeVisible();
+    await page.getByTestId('generate-holistic-ai-btn').click();
+    await expect(page.getByTestId('ai-generated-badge')).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('ai-report-headline')).toContainText('Légal');
 
-    // Navigate to ply 1 (1. e4) and ask a variation question verified by Stockfish first
+    // Verify isolated sub-tabs: switching to Phases hides Summary
+    await page.getByTestId('ai-subtab-phases').click();
+    await expect(page.getByTestId('ai-section-phases')).toBeVisible();
+    await expect(page.getByTestId('ai-section-summary')).toHaveCount(0);
+
+    // Navigate to ply 1 (1. e4) and confirm persistent active move bubble updates
     await page.getByTestId('first-ply-btn').click();
     await page.getByTestId('next-ply-btn').click();
+    await expect(page.getByTestId('active-move-bubble')).toContainText('1. e4');
+
+    // Ask a contextual question verified by Stockfish on ply 1 (1. e4)
     await page.getByTestId('ai-question-input').fill('Por que não jogar Cf3?');
     await page.getByTestId('ai-question-submit').click();
-    await expect(page.getByTestId('ai-question-answer')).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByTestId('ai-question-answer')).toContainText('Nf3');
+    await expect(page.getByTestId('ai-followup-item')).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('ai-followup-item')).toContainText('Nf3');
+
+    // Open Study Lab from Study sub-tab using curated London System preset
+    await page.getByTestId('ai-subtab-study').click();
+    await page.getByTestId('study-preset-london-system').click();
+    await expect(page.getByTestId('study-board-modal')).toBeVisible();
+    await expect(page.getByTestId('study-step-bubble')).toBeVisible();
+    await page.getByTestId('study-modal-close-btn').click();
 
     const fitsViewport = await page.evaluate(
       () => document.documentElement.scrollHeight <= window.innerHeight,

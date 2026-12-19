@@ -15,7 +15,7 @@ export function CategorySymbol({ category }: CategorySymbolProps) {
       <svg
         viewBox="0 0 24 24"
         aria-hidden="true"
-        className="w-[68%] h-[68%]"
+        className="w-[74%] h-[74%]"
         fill="none"
       >
         <path

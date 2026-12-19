@@ -36,6 +36,7 @@ interface ChessBoardProps {
   allowDrawing?: boolean;
   lastMove?: { from: Square; to: Square } | null;
   bestMoveArrow?: BoardArrow | null;
+  hintArrow?: BoardArrow | null;
   moveBadge?: { square: Square; category: MoveCategory } | null;
   premove?: BoardArrow | null;
   onPremoveChange?: (premove: BoardArrow | null) => void;
@@ -92,6 +93,7 @@ export function ChessBoard({
   allowDrawing = false,
   lastMove = null,
   bestMoveArrow = null,
+  hintArrow = null,
   moveBadge = null,
   premove = null,
   onPremoveChange,
@@ -585,7 +587,7 @@ export function ChessBoard({
                 {isCheckmatedKing && (
                   <div
                     data-testid="checkmate-loser-badge"
-                    className="absolute top-[3%] right-[3%] w-[34%] h-[34%] rounded-full bg-[#dc2626] text-white font-extrabold text-[10px] sm:text-xs leading-none flex items-center justify-center ring-2 ring-white dark:ring-stone-900 shadow-md z-30 pointer-events-none"
+                    className="absolute top-[3%] right-[3%] w-[34%] h-[34%] rounded-full bg-[#dc2626] text-white font-extrabold text-sm sm:text-lg lg:text-xl leading-none flex items-center justify-center ring-2 ring-white dark:ring-stone-900 shadow-md z-30 pointer-events-none"
                   >
                     #
                   </div>
@@ -603,7 +605,7 @@ export function ChessBoard({
                 {isDrawKing && (
                   <div
                     data-testid="draw-king-badge"
-                    className="absolute top-[3%] right-[3%] w-[34%] h-[34%] rounded-full bg-stone-600 text-white font-bold text-[10px] sm:text-xs leading-none flex items-center justify-center ring-2 ring-white dark:ring-stone-900 shadow-md z-30 pointer-events-none"
+                    className="absolute top-[3%] right-[3%] w-[34%] h-[34%] rounded-full bg-stone-600 text-white font-bold text-sm sm:text-lg lg:text-xl leading-none flex items-center justify-center ring-2 ring-white dark:ring-stone-900 shadow-md z-30 pointer-events-none"
                   >
                     ½
                   </div>
@@ -617,7 +619,11 @@ export function ChessBoard({
                     <div
                       data-testid="board-move-badge"
                       data-category={moveBadge.category}
-                      className={`absolute top-[3%] right-[3%] w-[34%] h-[34%] rounded-full text-white font-extrabold text-[10px] sm:text-xs leading-none tracking-tighter flex items-center justify-center ring-2 ring-white dark:ring-stone-900 shadow-md z-30 pointer-events-none ${CATEGORY_VISUALS[moveBadge.category].bgClass}`}
+                      className={`absolute top-[3%] right-[3%] w-[34%] h-[34%] rounded-full text-white font-extrabold leading-none tracking-tighter flex items-center justify-center ring-2 ring-white dark:ring-stone-900 shadow-md z-30 pointer-events-none ${
+                        CATEGORY_VISUALS[moveBadge.category].symbol.length > 1
+                          ? 'text-xs sm:text-base lg:text-lg'
+                          : 'text-sm sm:text-lg lg:text-xl'
+                      } ${CATEGORY_VISUALS[moveBadge.category].bgClass}`}
                     >
                       <CategorySymbol category={moveBadge.category} />
                     </div>
@@ -652,6 +658,31 @@ export function ChessBoard({
           viewBox="0 0 800 800"
           className="absolute inset-0 w-full h-full pointer-events-none z-30"
         >
+          {hintArrow && (() => {
+            const g = arrowGeometry(hintArrow.from, hintArrow.to, flipped);
+            const perpX = -g.uy * 15;
+            const perpY = g.ux * 15;
+            const baseArrowX = g.tipX - g.ux * 24;
+            const baseArrowY = g.tipY - g.uy * 24;
+            return (
+              <g key="hint-arrow" data-testid="hint-arrow" opacity="0.82">
+                <line
+                  x1={g.x1}
+                  y1={g.y1}
+                  x2={baseArrowX}
+                  y2={baseArrowY}
+                  stroke="#6366f1"
+                  strokeWidth="14"
+                  strokeLinecap="round"
+                />
+                <polygon
+                  points={`${g.tipX},${g.tipY} ${baseArrowX + perpX},${baseArrowY + perpY} ${baseArrowX - perpX},${baseArrowY - perpY}`}
+                  fill="#6366f1"
+                />
+              </g>
+            );
+          })()}
+
           {bestMoveArrow && (() => {
             const g = arrowGeometry(bestMoveArrow.from, bestMoveArrow.to, flipped);
             const perpX = -g.uy * 16;
