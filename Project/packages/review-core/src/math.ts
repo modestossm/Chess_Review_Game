@@ -58,6 +58,31 @@ export function scoreToEvalBarCp(score: NormalizedScore): number {
 }
 
 /**
+ * Returns the mate distance from `mover`'s perspective (`> 0` winning mate, `< 0` being mated),
+ * or `null` if the score is not a forced mate.
+ */
+export function getMoverMate(
+  score: NormalizedScore | undefined,
+  mover: Color | undefined,
+): number | null {
+  if (!score || score.type !== 'mate') {
+    return null;
+  }
+  return mover === 'b' ? -score.value : score.value;
+}
+
+/**
+ * Averages a list of accuracy values rounded to 1 decimal place, or returns `null` when empty.
+ */
+export function averageAccuracyValues(values: readonly number[]): number | null {
+  if (values.length === 0) {
+    return null;
+  }
+  const sum = values.reduce((acc, value) => acc + value, 0);
+  return Math.round((sum / values.length) * 10) / 10;
+}
+
+/**
  * Formats an engine score cleanly for display (e.g. `+1.4`, `-0.3`, `M3`, `-M2`).
  */
 export function formatScore(score: NormalizedScore): string {

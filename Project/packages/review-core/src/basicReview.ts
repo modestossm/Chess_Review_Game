@@ -2,6 +2,7 @@ import { Chess } from 'chess.js';
 import { INITIAL_FEN, detectGameOver, type Color, type MoveRecord } from '@chess/chess-core';
 import type { NormalizedScore, PositionAnalysis } from '@chess/engine-adapter';
 import {
+  averageAccuracyValues,
   computeMoveAccuracy,
   scoreToEvalBarCp,
   scoreToMoverWinPercent,
@@ -117,12 +118,8 @@ function pickWorstThree(moves: ReviewedMove[]): ReviewedMove[] {
 }
 
 function averageAccuracy(moves: ReviewedMove[]): number {
-  const scored = moves.filter((m) => m.category !== 'book');
-  if (scored.length === 0) {
-    return 100;
-  }
-  const sum = scored.reduce((acc, m) => acc + m.accuracy, 0);
-  return Math.round((sum / scored.length) * 10) / 10;
+  const scored = moves.filter((m) => m.category !== 'book').map((m) => m.accuracy);
+  return averageAccuracyValues(scored) ?? 100;
 }
 
 const KEY_MOMENT_CATEGORIES = new Set<MoveCategory>([

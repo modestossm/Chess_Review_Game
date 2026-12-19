@@ -1,10 +1,16 @@
 import { Chess } from 'chess.js';
-import type { Color, GameOverReason, MoveRecord, PieceType } from '@chess/chess-core';
+import {
+  formatMoveLabel,
+  type Color,
+  type GameOverReason,
+  type MoveRecord,
+  type PieceType,
+} from '@chess/chess-core';
 import type { NormalizedScore } from '@chess/engine-adapter';
 import type { BasicGameReview, ReviewedMove } from './basicReview.js';
 import type { MoveCategory } from './classification.js';
 import type { TacticalFact } from './explanations.js';
-import { formatScore } from './math.js';
+import { averageAccuracyValues, formatScore } from './math.js';
 import { OPENING_BOOK, type OpeningInfo } from './openings.js';
 import type { GamePhase } from './phases.js';
 
@@ -149,7 +155,7 @@ export interface HolisticGameDigest {
 }
 
 function getMoveLabel(move: Pick<MoveRecord, 'moveNumber' | 'color' | 'san'>): string {
-  return `${move.moveNumber}${move.color === 'w' ? '.' : '...'} ${move.san}`;
+  return formatMoveLabel(move.moveNumber, move.color, move.san);
 }
 
 function formatMoveRangeLabel(startPly: number, endPly: number): string {
@@ -159,10 +165,8 @@ function formatMoveRangeLabel(startPly: number, endPly: number): string {
 }
 
 function averageAccuracy(moves: readonly ReviewedMove[]): number | null {
-  const scored = moves.filter((m) => m.category !== 'book');
-  if (scored.length === 0) return null;
-  const sum = scored.reduce((acc, m) => acc + m.accuracy, 0);
-  return Math.round((sum / scored.length) * 10) / 10;
+  const scored = moves.filter((m) => m.category !== 'book').map((m) => m.accuracy);
+  return averageAccuracyValues(scored);
 }
 
 /**

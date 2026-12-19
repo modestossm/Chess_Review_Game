@@ -163,18 +163,97 @@ export function applyMove(
   }
 }
 
+export interface ParsedUciMove {
+  from: Square;
+  to: Square;
+  promotion?: PieceType;
+}
+
+/**
+ * Parses a 4- or 5-character UCI move string (e.g. `e2e4`, `e7e8q`).
+ */
+export function parseUciMove(uci: string): ParsedUciMove | null {
+  const trimmed = uci.trim().toLowerCase();
+  if (!/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(trimmed)) {
+    return null;
+  }
+  return {
+    from: trimmed.slice(0, 2) as Square,
+    to: trimmed.slice(2, 4) as Square,
+    promotion: trimmed.length === 5 ? (trimmed[4] as PieceType) : undefined,
+  };
+}
+
+/**
+ * Portuguese-to-English SAN piece-letter mapping (Rei, Dama, Torre, Cavalo, Bispo).
+ */
+export const PT_PIECE_MAP: Readonly<Record<string, string>> = {
+  R: 'K',
+  D: 'Q',
+  T: 'R',
+  C: 'N',
+  B: 'B',
+};
+
+/**
+ * Normalizes a SAN/PT-BR move token by stripping move prefixes/annotations and normalizing castling.
+ */
+export function normalizeSanToken(rawToken: string): string {
+  return rawToken
+    .trim()
+    .replace(/^\d+\.{1,3}\s*/, '')
+    .replace(/[!?]+$/g, '')
+    .replace(/^0-0-0$/i, 'O-O-O')
+    .replace(/^0-0$/i, 'O-O');
+}
+
+/**
+ * Applies either standard English SAN or Portuguese SAN (e.g. `Cf3`, `Dh5`) onto `fen`.
+ */
+export function applySanOrPtMove(
+  fen: string,
+  rawSan: string,
+  ply = 1,
+): AppliedMoveResult | null {
+  const cleaned = normalizeSanToken(rawSan);
+  if (!cleaned) {
+    return null;
+  }
+  const direct = applyMove(fen, cleaned, ply);
+  if (direct) {
+    return direct;
+  }
+  const first = cleaned[0];
+  if (first && PT_PIECE_MAP[first]) {
+    const translated = `${PT_PIECE_MAP[first]}${cleaned.slice(1)}`;
+    return applyMove(fen, translated, ply);
+  }
+  return null;
+}
+
+/**
+ * Returns the 4-field FEN position key used for threefold repetition tracking.
+ */
+export function getPositionRepetitionKey(fen: string): string {
+  return fen.split(' ').slice(0, 4).join(' ');
+}
+
+/**
+ * Formats a standard move label such as `12. Nf3` or `12... Nxd4`.
+ */
+export function formatMoveLabel(moveNumber: number, color: Color, san: string): string {
+  return `${moveNumber}${color === 'w' ? '.' : '...'} ${san}`;
+}
+
 /**
  * Applies a UCI move string (e.g. `e2e4`, `e7e8q`) onto `fen`.
  */
 export function applyUciMove(fen: string, uci: string, ply = 1): AppliedMoveResult | null {
-  const trimmed = uci.trim().toLowerCase();
-  if (trimmed.length < 4 || trimmed.length > 5) {
+  const parsed = parseUciMove(uci);
+  if (!parsed) {
     return null;
   }
-  const from = trimmed.slice(0, 2) as Square;
-  const to = trimmed.slice(2, 4) as Square;
-  const promotion = trimmed.length === 5 ? (trimmed[4] as PieceType) : undefined;
-  return applyMove(fen, { from, to, promotion }, ply);
+  return applyMove(fen, parsed, ply);
 }
 
 /**

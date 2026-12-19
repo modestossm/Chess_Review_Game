@@ -42,9 +42,11 @@ export type GameOverReason =
   | 'insufficient_material'
   | 'draw_other';
 
+export type GameResult = '1-0' | '0-1' | '1/2-1/2' | '*';
+
 export interface GameOverState {
   isOver: boolean;
-  result: '1-0' | '0-1' | '1/2-1/2' | '*';
+  result: GameResult;
   reason: GameOverReason | null;
   winner: Color | null;
 }

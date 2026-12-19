@@ -1,6 +1,7 @@
 import { Chess } from 'chess.js';
 import type { MoveRecord, PieceType } from '@chess/chess-core';
 import type { MoveCategory } from './classification.js';
+import { averageAccuracyValues } from './math.js';
 
 export type GamePhase = 'opening' | 'middlegame' | 'endgame';
 
@@ -71,11 +72,7 @@ export function classifyGamePhases(
 }
 
 function averagePhase(accuracies: number[]): number | null {
-  if (accuracies.length === 0) {
-    return null;
-  }
-  const sum = accuracies.reduce((acc, value) => acc + value, 0);
-  return Math.round((sum / accuracies.length) * 10) / 10;
+  return averageAccuracyValues(accuracies);
 }
 
 /**

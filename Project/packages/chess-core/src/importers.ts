@@ -176,6 +176,40 @@ function deriveChessComResult(item: ChessComGameItem): string {
   return '1/2-1/2';
 }
 
+async function fetchChessComArchiveUrls(
+  username: string,
+  limit: number,
+  fetchImpl: typeof fetch,
+): Promise<string[]> {
+  const clean = encodeURIComponent(username.trim().toLowerCase());
+  const archivesRes = await fetchImpl(`https://api.chess.com/pub/player/${clean}/games/archives`);
+  if (!archivesRes.ok) {
+    throw new Error(`Chess.com archive lookup failed (${archivesRes.status})`);
+  }
+  const archivesJson = (await archivesRes.json()) as ChessComArchiveResponse;
+  return [...(archivesJson.archives ?? [])].reverse().slice(0, limit);
+}
+
+function mapChessComGame(item: ChessComGameItem, fallbackId?: string): ExternalGameSummary | null {
+  if (!item.pgn || !item.url) {
+    return null;
+  }
+  const idMatch = item.url.match(/\/(\d+)$/);
+  return {
+    id: fallbackId ?? idMatch?.[1] ?? item.url,
+    source: 'chesscom',
+    white: item.white?.username ?? 'White',
+    black: item.black?.username ?? 'Black',
+    whiteElo: item.white?.rating,
+    blackElo: item.black?.rating,
+    result: deriveChessComResult(item),
+    date: formatDateIso(item.end_time ? item.end_time * 1000 : undefined),
+    speed: item.time_class,
+    url: item.url,
+    pgn: item.pgn,
+  };
+}
+
 /**
  * Fetches recent public standard games for a Chess.com username via PubAPI.
  */
@@ -184,19 +218,7 @@ export async function fetchChessComUserGames(
   max = 15,
   fetchImpl: typeof fetch = fetch,
 ): Promise<ExternalGameSummary[]> {
-  const clean = encodeURIComponent(username.trim().toLowerCase());
-  const archivesRes = await fetchImpl(`https://api.chess.com/pub/player/${clean}/games/archives`);
-  if (!archivesRes.ok) {
-    throw new Error(`Chess.com archive lookup failed (${archivesRes.status})`);
-  }
-
-  const archivesJson = (await archivesRes.json()) as ChessComArchiveResponse;
-  const archiveUrls = archivesJson.archives ?? [];
-  if (archiveUrls.length === 0) {
-    return [];
-  }
-
-  const recentArchives = archiveUrls.slice(-2).reverse();
+  const recentArchives = await fetchChessComArchiveUrls(username, 2, fetchImpl);
   const collected: ExternalGameSummary[] = [];
 
   for (const archiveUrl of recentArchives) {
@@ -208,24 +230,14 @@ export async function fetchChessComUserGames(
     const games = [...(monthJson.games ?? [])].reverse();
 
     for (const item of games) {
-      if (!item.pgn || !item.url || (item.rules && item.rules !== 'chess')) {
+      if (item.rules && item.rules !== 'chess') {
         continue;
       }
-      const idMatch = item.url.match(/\/(\d+)$/);
-      const id = idMatch?.[1] ?? item.url;
-      collected.push({
-        id,
-        source: 'chesscom',
-        white: item.white?.username ?? 'White',
-        black: item.black?.username ?? 'Black',
-        whiteElo: item.white?.rating,
-        blackElo: item.black?.rating,
-        result: deriveChessComResult(item),
-        date: formatDateIso(item.end_time ? item.end_time * 1000 : undefined),
-        speed: item.time_class,
-        url: item.url,
-        pgn: item.pgn,
-      });
+      const mapped = mapChessComGame(item);
+      if (!mapped) {
+        continue;
+      }
+      collected.push(mapped);
       if (collected.length >= max) {
         return collected;
       }
@@ -243,14 +255,7 @@ export async function findChessComGameById(
   gameId: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<ExternalGameSummary | null> {
-  const clean = encodeURIComponent(username.trim().toLowerCase());
-  const archivesRes = await fetchImpl(`https://api.chess.com/pub/player/${clean}/games/archives`);
-  if (!archivesRes.ok) {
-    throw new Error(`Chess.com archive lookup failed (${archivesRes.status})`);
-  }
-
-  const archivesJson = (await archivesRes.json()) as ChessComArchiveResponse;
-  const archiveUrls = [...(archivesJson.archives ?? [])].reverse().slice(0, 6);
+  const archiveUrls = await fetchChessComArchiveUrls(username, 6, fetchImpl);
 
   for (const archiveUrl of archiveUrls) {
     const monthRes = await fetchImpl(archiveUrl);
@@ -259,20 +264,8 @@ export async function findChessComGameById(
     }
     const monthJson = (await monthRes.json()) as ChessComMonthResponse;
     const found = (monthJson.games ?? []).find((g) => g.url?.endsWith(`/${gameId}`) && g.pgn);
-    if (found && found.pgn && found.url) {
-      return {
-        id: gameId,
-        source: 'chesscom',
-        white: found.white?.username ?? 'White',
-        black: found.black?.username ?? 'Black',
-        whiteElo: found.white?.rating,
-        blackElo: found.black?.rating,
-        result: deriveChessComResult(found),
-        date: formatDateIso(found.end_time ? found.end_time * 1000 : undefined),
-        speed: found.time_class,
-        url: found.url,
-        pgn: found.pgn,
-      };
+    if (found) {
+      return mapChessComGame(found, gameId);
     }
   }
 

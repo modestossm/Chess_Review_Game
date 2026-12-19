@@ -1,8 +1,8 @@
 import { Chess } from 'chess.js';
-import type { Color, MoveRecord, PieceType, Square } from '@chess/chess-core';
+import { CHESS_PIECE_VALUES, type Color, type MoveRecord, type PieceType, type Square } from '@chess/chess-core';
 import type { NormalizedScore } from '@chess/engine-adapter';
 import type { MoveCategory } from './classification.js';
-import { formatScore } from './math.js';
+import { formatScore, getMoverMate } from './math.js';
 import type { OpeningInfo } from './openings.js';
 import type { GamePhase } from './phases.js';
 
@@ -27,15 +27,6 @@ export type TacticalFact =
   | 'king_safety_risk'
   | 'pin_or_skewer'
   | 'discovered_attack';
-
-const PIECE_VALUES: Record<PieceType, number> = {
-  p: 1,
-  n: 3,
-  b: 3,
-  r: 5,
-  q: 9,
-  k: 0,
-};
 
 /**
  * Converts a UCI principal variation into SAN notation starting from `fen`.
@@ -65,13 +56,6 @@ export function convertUciPvToSan(
   return result;
 }
 
-function getMoverMate(score: NormalizedScore, mover: Color): number | null {
-  if (score.type !== 'mate') {
-    return null;
-  }
-  return mover === 'b' ? -score.value : score.value;
-}
-
 function checkAllowsFork(fenAfter: string, replyUci: string, moverColor: Color): boolean {
   if (replyUci.length < 4) return false;
   try {
@@ -97,7 +81,7 @@ function checkAllowsFork(fenAfter: string, replyUci: string, moverColor: Color):
     let targets = givesCheck ? 1 : 0;
     for (const atk of attacks) {
       const targetType = atk.captured as PieceType;
-      if (targetType === 'q' || targetType === 'r' || PIECE_VALUES[targetType] >= 3) {
+      if (targetType === 'q' || targetType === 'r' || CHESS_PIECE_VALUES[targetType] >= 3) {
         targets += 1;
       }
     }
@@ -119,8 +103,8 @@ function checkHangsPiece(
       const fromSq = afterBestReplyUci.slice(0, 2) as Square;
       const attacker = chessAfter.get(fromSq);
       if (targetPiece && attacker) {
-        const targetVal = PIECE_VALUES[targetPiece.type];
-        const attackerVal = PIECE_VALUES[attacker.type];
+        const targetVal = CHESS_PIECE_VALUES[targetPiece.type];
+        const attackerVal = CHESS_PIECE_VALUES[attacker.type];
         if (targetVal > attackerVal && targetVal >= 3) {
           return true;
         }
@@ -142,11 +126,11 @@ function checkHangsPiece(
 
     const movedPiece = chessAfter.get(move.to);
     if (!movedPiece) return false;
-    const movedVal = PIECE_VALUES[movedPiece.type];
+    const movedVal = CHESS_PIECE_VALUES[movedPiece.type];
     const captures = chessAfter
       .moves({ verbose: true })
       .filter((c) => c.to === move.to && Boolean(c.captured));
-    return captures.some((c) => PIECE_VALUES[c.piece] < movedVal);
+    return captures.some((c) => CHESS_PIECE_VALUES[c.piece] < movedVal);
   } catch {
     return false;
   }
@@ -272,7 +256,7 @@ function detectExtendedFacts(
           const cell = board[r]?.[f];
           if (!cell) continue;
           if (cell.color !== oppColor) break;
-          const val = cell.type === 'k' ? 100 : PIECE_VALUES[cell.type];
+          const val = cell.type === 'k' ? 100 : CHESS_PIECE_VALUES[cell.type];
           if (!firstOpp) {
             firstOpp = { type: cell.type, val };
           } else {

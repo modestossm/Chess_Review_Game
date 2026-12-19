@@ -1,6 +1,7 @@
 import { Chess } from 'chess.js';
-import type { Color, MoveRecord, PieceType } from '@chess/chess-core';
+import { CHESS_PIECE_VALUES, type Color, type MoveRecord } from '@chess/chess-core';
 import type { NormalizedScore } from '@chess/engine-adapter';
+import { getMoverMate } from './math.js';
 
 export type MoveCategory =
   | 'brilliant'
@@ -41,15 +42,6 @@ export const CLASSIFICATION_THRESHOLDS = {
   missPunishMinWinLoss: 8.0,
 } as const;
 
-const PIECE_VALUES: Record<PieceType, number> = {
-  p: 1,
-  n: 3,
-  b: 3,
-  r: 5,
-  q: 9,
-  k: 0,
-};
-
 /**
  * Returns an initialized map of all 10 move classification counts set to 0.
  */
@@ -78,8 +70,8 @@ export function isMaterialSacrifice(move: Pick<MoveRecord, 'fenAfter' | 'to' | '
     const movedPiece = chessAfter.get(move.to as Parameters<Chess['get']>[0]);
     if (!movedPiece) return false;
 
-    const movedVal = PIECE_VALUES[movedPiece.type];
-    const capturedVal = move.captured ? PIECE_VALUES[move.captured] : 0;
+    const movedVal = CHESS_PIECE_VALUES[movedPiece.type];
+    const capturedVal = move.captured ? CHESS_PIECE_VALUES[move.captured] : 0;
     if (movedVal < 3 || movedVal <= capturedVal) return false;
 
     const oppCapturesOnDest = chessAfter
@@ -89,13 +81,13 @@ export function isMaterialSacrifice(move: Pick<MoveRecord, 'fenAfter' | 'to' | '
     if (oppCapturesOnDest.length === 0) return false;
 
     // Capturable by a strictly lower-value piece (e.g. pawn takes minor/rook, minor takes rook/queen)
-    if (oppCapturesOnDest.some((candidate) => PIECE_VALUES[candidate.piece] < movedVal)) {
+    if (oppCapturesOnDest.some((candidate) => CHESS_PIECE_VALUES[candidate.piece] < movedVal)) {
       return true;
     }
 
     // Or completely undefended against the lowest-value opponent capture
     const cheapestCapture = oppCapturesOnDest.reduce((lowest, candidate) =>
-      PIECE_VALUES[candidate.piece] < PIECE_VALUES[lowest.piece] ? candidate : lowest,
+      CHESS_PIECE_VALUES[candidate.piece] < CHESS_PIECE_VALUES[lowest.piece] ? candidate : lowest,
     );
     const replyBoard = new Chess(move.fenAfter);
     replyBoard.move({
@@ -125,13 +117,6 @@ export interface ClassifyMoveParams {
   evalBefore?: NormalizedScore;
   evalAfter?: NormalizedScore;
   mover?: Color;
-}
-
-function getMoverMate(score: NormalizedScore | undefined, mover: Color | undefined): number | null {
-  if (!score || score.type !== 'mate') {
-    return null;
-  }
-  return mover === 'b' ? -score.value : score.value;
 }
 
 /**
