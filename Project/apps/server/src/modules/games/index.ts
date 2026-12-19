@@ -16,6 +16,7 @@ export type {
 export interface GamesModule {
   publicApi: GamesPublicApi;
   registerRoutes: (app: FastifyInstance, authenticate: preHandlerHookHandler) => void;
+  dispose: () => void;
 }
 
 export function createGamesModule(deps: { db: ServerDb; eventBus: EventBus }): GamesModule {
@@ -24,6 +25,9 @@ export function createGamesModule(deps: { db: ServerDb; eventBus: EventBus }): G
     publicApi: service,
     registerRoutes(app, authenticate) {
       registerGamesRoutes(app, service, authenticate);
+    },
+    dispose() {
+      service.dispose();
     },
   };
 }

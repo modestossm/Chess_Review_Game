@@ -7,7 +7,7 @@ const sampleReviewPayload = {
   analyzedAt: '2026-12-09T20:00:00.000Z',
   accuracyWhite: 91.5,
   accuracyBlack: 78.2,
-  opening: { eco: 'C20', name: "King's Pawn Game" },
+  opening: { eco: 'C20', name: "King's Pawn Game", movesCount: 2, uciMoves: ['e2e4', 'e7e5'] },
   moves: [
     {
       ply: 1,
@@ -180,16 +180,21 @@ describe('Games, Cached Reviews, Sharing & Cross-User Authorization', () => {
     });
     expect(bGetReview.statusCode).toBe(404);
 
-    // User A reads cached review
+    // User A reads cached review (opening metadata preserved)
     const aGetReview = await ctx.app.inject({
       method: 'GET',
       url: `/api/games/${game.id}/review`,
       headers: { authorization: `Bearer ${userA.accessToken}` },
     });
     expect(aGetReview.statusCode).toBe(200);
-    expect((aGetReview.json() as { review: { data: { depth: number } } }).review.data.depth).toBe(
-      8,
-    );
+    const aGetReviewBody = aGetReview.json() as {
+      review: {
+        data: { depth: number; opening?: { movesCount?: number; uciMoves?: string[] } };
+      };
+    };
+    expect(aGetReviewBody.review.data.depth).toBe(8);
+    expect(aGetReviewBody.review.data.opening?.movesCount).toBe(2);
+    expect(aGetReviewBody.review.data.opening?.uciMoves).toEqual(['e2e4', 'e7e5']);
 
     // User A checks stats
     const statsRes = await ctx.app.inject({
@@ -215,19 +220,60 @@ describe('Games, Cached Reviews, Sharing & Cross-User Authorization', () => {
     });
     expect(bShare.statusCode).toBe(404);
 
-    // User A enables public share
+    // User A enables public share with aiReport (stored in dedicated column, not review.data)
+    const sampleSharedAiReport = {
+      headline: 'Abertura sólida',
+      characterTags: ['posicional'],
+      executiveSummary: 'Partida equilibrada desde a abertura.',
+      whiteAssessment: {
+        summary: 'Desenvolvimento consistente.',
+        strength: 'Controle central',
+        weakness: 'Tempo na ala da dama',
+      },
+      blackAssessment: {
+        summary: 'Defesa ativa.',
+        strength: 'Contra-jogo rápido',
+        weakness: 'Estrutura de peões',
+      },
+      phases: [],
+      decisiveMoments: [],
+      moveNotes: [],
+      references: {
+        techniques: [],
+        historicalGames: [],
+      },
+      studyPlan: [],
+      meta: {
+        model: 'gemini-2.5-flash',
+        provider: 'gemini',
+        tone: 'didactic',
+        coverageMode: 'hybrid',
+        locale: 'pt-BR',
+        reviewDepth: 8,
+        createdAt: '2026-12-19T12:00:00.000Z',
+      },
+    };
     const aShareOn = await ctx.app.inject({
       method: 'POST',
       url: `/api/games/${game.id}/review/share`,
       headers: { authorization: `Bearer ${userA.accessToken}` },
-      payload: { isPublic: true },
+      payload: { isPublic: true, aiReport: sampleSharedAiReport },
     });
     expect(aShareOn.statusCode).toBe(200);
     const { shareId, isPublic } = aShareOn.json() as { shareId: string; isPublic: boolean };
     expect(isPublic).toBe(true);
     expect(shareId).toBeTruthy();
 
-    // Public unauthenticated access works & does not leak user email
+    // Re-saving the basic review preserves sharedAiReport without smuggling it into review.data
+    const resaveRes = await ctx.app.inject({
+      method: 'PUT',
+      url: `/api/games/${game.id}/review`,
+      headers: { authorization: `Bearer ${userA.accessToken}` },
+      payload: sampleReviewPayload,
+    });
+    expect(resaveRes.statusCode).toBe(200);
+
+    // Public unauthenticated access works, exposes sharedAiReport, and does not leak user email
     const publicRes = await ctx.app.inject({
       method: 'GET',
       url: `/api/reviews/shared/${shareId}`,
@@ -235,6 +281,14 @@ describe('Games, Cached Reviews, Sharing & Cross-User Authorization', () => {
     expect(publicRes.statusCode).toBe(200);
     const publicText = publicRes.body;
     expect(publicText).not.toContain('usera@example.com');
+    const publicJson = publicRes.json() as {
+      review: {
+        sharedAiReport?: { headline?: string } | null;
+        data: Record<string, unknown>;
+      };
+    };
+    expect(publicJson.review.sharedAiReport?.headline).toBe('Abertura sólida');
+    expect('sharedAiReport' in publicJson.review.data).toBe(false);
 
     // User A disables share -> public link returns 404
     const aShareOff = await ctx.app.inject({

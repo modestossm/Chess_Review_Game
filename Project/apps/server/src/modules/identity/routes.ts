@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerHookHandl
 import { z } from 'zod';
 import { requireAuthUser } from '../../shared/auth.js';
 import type { ServerConfig } from '../../shared/config.js';
+import { buildRouteRateLimit } from '../../shared/rateLimit.js';
 import type { AuthSessionResult, IdentityService } from './service.js';
 
 const registerBodySchema = z.object({
@@ -101,14 +102,7 @@ export function registerIdentityRoutes(
   authenticate: preHandlerHookHandler,
   options?: { disableRateLimit?: boolean },
 ): void {
-  const authRateLimit = options?.disableRateLimit
-    ? undefined
-    : {
-        rateLimit: {
-          max: 20,
-          timeWindow: '1 minute',
-        },
-      };
+  const authRateLimit = buildRouteRateLimit(20, '1 minute', options?.disableRateLimit);
 
   app.post('/api/auth/register', { config: authRateLimit }, async (request, reply) => {
     const body = registerBodySchema.parse(request.body);

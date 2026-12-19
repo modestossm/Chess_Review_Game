@@ -1,6 +1,6 @@
+import type { TimeControlCategory } from '@chess/contracts';
 import { and, desc, eq } from 'drizzle-orm';
 import type { ServerDb } from '../../shared/db.js';
-import type { EventBus, ServerEventMap } from '../../shared/events.js';
 import { calculateEloUpdate, INITIAL_ELO, type RankedCategory } from './elo.js';
 import { ratingHistory, ratings } from './schema.js';
 
@@ -22,6 +22,7 @@ export interface RatingHistoryEntry {
   id: string;
   matchId: string;
   category: string;
+  color: 'w' | 'b' | null;
   eloBefore: number;
   eloAfter: number;
   delta: number;
@@ -33,10 +34,22 @@ export interface MatchRatingChange {
   black?: { before: number; after: number; delta: number };
 }
 
+export interface RecordRankedMatchInput {
+  matchId: string;
+  kind: 'private' | 'ranked';
+  category: TimeControlCategory;
+  whiteUserId: string | null;
+  blackUserId: string | null;
+  result: '1-0' | '0-1' | '1/2-1/2';
+}
+
 export interface RankingPublicApi {
   getRatingForUser(userId: string, category: RankedCategory): Promise<number>;
   getMatchRatingChange(matchId: string): Promise<MatchRatingChange | null>;
+  recordRankedMatch(input: RecordRankedMatchInput): Promise<MatchRatingChange | null>;
 }
+
+type DbLike = Pick<ServerDb, 'select' | 'insert' | 'update'>;
 
 function toSnapshot(row: typeof ratings.$inferSelect): RatingSnapshot {
   return {
@@ -53,19 +66,15 @@ function toSnapshot(row: typeof ratings.$inferSelect): RatingSnapshot {
 export class RankingService implements RankingPublicApi {
   constructor(
     private readonly db: ServerDb,
-    private readonly eventBus: EventBus,
     private readonly identityGateway: IdentityNamesGateway,
-  ) {
-    this.eventBus.on('match.finished', async (payload) => {
-      await this.recordRankedMatch(payload);
-    });
-  }
+  ) {}
 
   private async getOrCreateRatingRow(
+    db: DbLike,
     userId: string,
     category: RankedCategory,
   ): Promise<typeof ratings.$inferSelect> {
-    const [existing] = await this.db
+    const [existing] = await db
       .select()
       .from(ratings)
       .where(and(eq(ratings.userId, userId), eq(ratings.category, category)))
@@ -75,7 +84,7 @@ export class RankingService implements RankingPublicApi {
       return existing;
     }
 
-    const [inserted] = await this.db
+    const [inserted] = await db
       .insert(ratings)
       .values({
         userId,
@@ -93,7 +102,7 @@ export class RankingService implements RankingPublicApi {
       return inserted;
     }
 
-    const [reloaded] = await this.db
+    const [reloaded] = await db
       .select()
       .from(ratings)
       .where(and(eq(ratings.userId, userId), eq(ratings.category, category)))
@@ -105,7 +114,7 @@ export class RankingService implements RankingPublicApi {
   }
 
   async getRatingForUser(userId: string, category: RankedCategory): Promise<number> {
-    const row = await this.getOrCreateRatingRow(userId, category);
+    const row = await this.getOrCreateRatingRow(this.db, userId, category);
     return row.elo;
   }
 
@@ -115,7 +124,7 @@ export class RankingService implements RankingPublicApi {
   }> {
     const categories: RankedCategory[] = ['bullet', 'blitz', 'rapid'];
     const snapshots = await Promise.all(
-      categories.map((cat) => this.getOrCreateRatingRow(userId, cat)),
+      categories.map((cat) => this.getOrCreateRatingRow(this.db, userId, cat)),
     );
 
     const historyRows = await this.db
@@ -135,6 +144,7 @@ export class RankingService implements RankingPublicApi {
         id: h.id,
         matchId: h.matchId,
         category: h.category,
+        color: h.color === 'w' || h.color === 'b' ? h.color : null,
         eloBefore: h.eloBefore,
         eloAfter: h.eloAfter,
         delta: h.delta,
@@ -173,9 +183,10 @@ export class RankingService implements RankingPublicApi {
       return null;
     }
 
-    // Stored in order: white first, black second when recorded.
-    const whiteRow = rows[0];
-    const blackRow = rows[1];
+    // Prefer explicit color column; fallback to insertion order for legacy pre-migration rows.
+    const whiteRow = rows.find((r) => r.color === 'w') ?? (!rows.some((r) => r.color) ? rows[0] : undefined);
+    const blackRow = rows.find((r) => r.color === 'b') ?? (!rows.some((r) => r.color) ? rows[1] : undefined);
+
     return {
       ...(whiteRow
         ? {
@@ -198,9 +209,7 @@ export class RankingService implements RankingPublicApi {
     };
   }
 
-  async recordRankedMatch(
-    payload: ServerEventMap['match.finished'],
-  ): Promise<MatchRatingChange | null> {
+  async recordRankedMatch(payload: RecordRankedMatchInput): Promise<MatchRatingChange | null> {
     if (
       payload.kind !== 'ranked' ||
       payload.category === 'casual' ||
@@ -211,87 +220,94 @@ export class RankingService implements RankingPublicApi {
       return null;
     }
 
-    const existingHistory = await this.db
-      .select({ id: ratingHistory.id })
-      .from(ratingHistory)
-      .where(eq(ratingHistory.matchId, payload.matchId))
-      .limit(1);
-
-    if (existingHistory.length > 0) {
-      return this.getMatchRatingChange(payload.matchId);
-    }
-
+    const whiteUserId = payload.whiteUserId;
+    const blackUserId = payload.blackUserId;
     const category = payload.category as RankedCategory;
-    const whiteRow = await this.getOrCreateRatingRow(payload.whiteUserId, category);
-    const blackRow = await this.getOrCreateRatingRow(payload.blackUserId, category);
 
-    const calc = calculateEloUpdate({
-      whiteElo: whiteRow.elo,
-      blackElo: blackRow.elo,
-      whiteGamesPlayed: whiteRow.gamesPlayed,
-      blackGamesPlayed: blackRow.gamesPlayed,
-      result: payload.result,
+    return this.db.transaction(async (tx) => {
+      const existingHistory = await tx
+        .select({ id: ratingHistory.id })
+        .from(ratingHistory)
+        .where(eq(ratingHistory.matchId, payload.matchId))
+        .limit(1);
+
+      if (existingHistory.length > 0) {
+        return this.getMatchRatingChange(payload.matchId);
+      }
+
+      const whiteRow = await this.getOrCreateRatingRow(tx, whiteUserId, category);
+      const blackRow = await this.getOrCreateRatingRow(tx, blackUserId, category);
+
+      const calc = calculateEloUpdate({
+        whiteElo: whiteRow.elo,
+        blackElo: blackRow.elo,
+        whiteGamesPlayed: whiteRow.gamesPlayed,
+        blackGamesPlayed: blackRow.gamesPlayed,
+        result: payload.result,
+      });
+
+      const now = new Date();
+      const whiteWin = payload.result === '1-0' ? 1 : 0;
+      const blackWin = payload.result === '0-1' ? 1 : 0;
+      const drawInc = payload.result === '1/2-1/2' ? 1 : 0;
+
+      await tx
+        .update(ratings)
+        .set({
+          elo: calc.whiteAfter,
+          gamesPlayed: whiteRow.gamesPlayed + 1,
+          wins: whiteRow.wins + whiteWin,
+          losses: whiteRow.losses + blackWin,
+          draws: whiteRow.draws + drawInc,
+          updatedAt: now,
+        })
+        .where(eq(ratings.id, whiteRow.id));
+
+      await tx
+        .update(ratings)
+        .set({
+          elo: calc.blackAfter,
+          gamesPlayed: blackRow.gamesPlayed + 1,
+          wins: blackRow.wins + blackWin,
+          losses: blackRow.losses + whiteWin,
+          draws: blackRow.draws + drawInc,
+          updatedAt: now,
+        })
+        .where(eq(ratings.id, blackRow.id));
+
+      await tx.insert(ratingHistory).values([
+        {
+          userId: whiteUserId,
+          matchId: payload.matchId,
+          category,
+          color: 'w',
+          eloBefore: whiteRow.elo,
+          eloAfter: calc.whiteAfter,
+          delta: calc.whiteDelta,
+        },
+        {
+          userId: blackUserId,
+          matchId: payload.matchId,
+          category,
+          color: 'b',
+          eloBefore: blackRow.elo,
+          eloAfter: calc.blackAfter,
+          delta: calc.blackDelta,
+        },
+      ]);
+
+      return {
+        white: {
+          before: whiteRow.elo,
+          after: calc.whiteAfter,
+          delta: calc.whiteDelta,
+        },
+        black: {
+          before: blackRow.elo,
+          after: calc.blackAfter,
+          delta: calc.blackDelta,
+        },
+      };
     });
-
-    const now = new Date();
-    const whiteWin = payload.result === '1-0' ? 1 : 0;
-    const blackWin = payload.result === '0-1' ? 1 : 0;
-    const drawInc = payload.result === '1/2-1/2' ? 1 : 0;
-
-    await this.db
-      .update(ratings)
-      .set({
-        elo: calc.whiteAfter,
-        gamesPlayed: whiteRow.gamesPlayed + 1,
-        wins: whiteRow.wins + whiteWin,
-        losses: whiteRow.losses + blackWin,
-        draws: whiteRow.draws + drawInc,
-        updatedAt: now,
-      })
-      .where(eq(ratings.id, whiteRow.id));
-
-    await this.db
-      .update(ratings)
-      .set({
-        elo: calc.blackAfter,
-        gamesPlayed: blackRow.gamesPlayed + 1,
-        wins: blackRow.wins + blackWin,
-        losses: blackRow.losses + whiteWin,
-        draws: blackRow.draws + drawInc,
-        updatedAt: now,
-      })
-      .where(eq(ratings.id, blackRow.id));
-
-    await this.db.insert(ratingHistory).values([
-      {
-        userId: payload.whiteUserId,
-        matchId: payload.matchId,
-        category,
-        eloBefore: whiteRow.elo,
-        eloAfter: calc.whiteAfter,
-        delta: calc.whiteDelta,
-      },
-      {
-        userId: payload.blackUserId,
-        matchId: payload.matchId,
-        category,
-        eloBefore: blackRow.elo,
-        eloAfter: calc.blackAfter,
-        delta: calc.blackDelta,
-      },
-    ]);
-
-    return {
-      white: {
-        before: whiteRow.elo,
-        after: calc.whiteAfter,
-        delta: calc.whiteDelta,
-      },
-      black: {
-        before: blackRow.elo,
-        after: calc.blackAfter,
-        delta: calc.blackDelta,
-      },
-    };
   }
 }

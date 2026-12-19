@@ -68,10 +68,6 @@ export function participantKey(p: ParticipantIdentity): string {
   return p.kind === 'user' ? `user:${p.userId}` : `guest:${p.guestId}`;
 }
 
-export function sameParticipant(a: ParticipantIdentity, b: ParticipantIdentity): boolean {
-  return participantKey(a) === participantKey(b);
-}
-
 export async function resolveOptionalParticipant(options: {
   accessToken: string | null;
   guestToken: string | null;

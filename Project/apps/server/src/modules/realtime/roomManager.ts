@@ -1,194 +1,68 @@
 import crypto from 'node:crypto';
-import {
-  INITIAL_FEN,
-  applyMove,
-  exportPgn,
-  type Color,
-  type MoveRecord,
-  type PieceType,
-  type Square,
-} from '@chess/chess-core';
-import { eq } from 'drizzle-orm';
+import type { Color, PieceType } from '@chess/chess-core';
+import type { TimeControlSpec } from '@chess/contracts';
 import type { ServerDb } from '../../shared/db.js';
-
-export interface RealtimeSocketLike {
-  readonly readyState: number;
-  send(data: string): void;
-}
-import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../shared/errors.js';
-import type { EventBus } from '../../shared/events.js';
-import { participantKey, type ParticipantIdentity } from './guestAuth.js';
-import { matches } from './schema.js';
 import {
-  getTimeControl,
-  type TimeControlCategory,
-  type TimeControlKey,
-  type TimeControlSpec,
-} from './timeControls.js';
+  BadRequestError,
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+} from '../../shared/errors.js';
+import { participantKey, type ParticipantIdentity } from './guestAuth.js';
+import {
+  applyClockIncrement,
+  clearAllRoomTimers,
+  computeLiveClocks,
+  deductElapsedClockOnMove,
+  scheduleClockTimeout,
+  scheduleFirstMoveAbort,
+} from './matchClock.js';
+import {
+  DEFAULT_REALTIME_TIMINGS,
+  broadcastRoom,
+  fetchMatchSnapshotByCode,
+  fetchMatchSnapshotById,
+  insertRoomRecord,
+  loadRoomFromDbByCode,
+  persistRoomRecord,
+  pruneEndedRooms,
+  roomToSnapshot,
+  sendJson,
+  type ActiveRoom,
+  type GamesRealtimeGateway,
+  type MatchRatingChangeView,
+  type MatchStateSnapshot,
+  type MatchStatus,
+  type RankingRealtimeGateway,
+  type RealtimeSocketLike,
+  type RealtimeTimingConfig,
+  type SeatInfo,
+} from './matchRepository.js';
+import { applyValidatedRoomMove, buildMatchPgn, getParticipantColor } from './matchRules.js';
+import { MatchmakingQueue } from './matchmakingQueue.js';
+import { getTimeControl } from './timeControls.js';
 
-export interface RealtimeTimingConfig {
-  firstMoveAbortMs: number;
-  disconnectGraceMs: number;
-  maxActiveRooms: number;
-  maxWaitingRoomsPerPlayer: number;
-  initialTimeOverrideMs?: number;
-}
-
-export const DEFAULT_REALTIME_TIMINGS: RealtimeTimingConfig = {
-  firstMoveAbortMs: 45_000,
-  disconnectGraceMs: 120_000,
-  maxActiveRooms: 500,
-  maxWaitingRoomsPerPlayer: 3,
+export {
+  DEFAULT_REALTIME_TIMINGS,
+  type GamesRealtimeGateway,
+  type MatchRatingChangeView,
+  type MatchStateSnapshot,
+  type MatchStatus,
+  type RankingRealtimeGateway,
+  type RealtimeSocketLike,
+  type RealtimeTimingConfig,
 };
-
-export interface GamesRealtimeGateway {
-  createOnlineGame(input: {
-    matchId: string;
-    whiteUserId: string | null;
-    blackUserId: string | null;
-    white: string;
-    black: string;
-    result: string;
-    pgn: string;
-    startingFen: string;
-    finalFen: string;
-    playedAt?: string;
-  }): Promise<{ id: string } | null>;
-}
-
-export interface RankingRealtimeGateway {
-  getRatingForUser(userId: string, category: 'bullet' | 'blitz' | 'rapid'): Promise<number>;
-  getMatchRatingChange(matchId: string): Promise<{
-    white?: { before: number; after: number; delta: number };
-    black?: { before: number; after: number; delta: number };
-  } | null>;
-}
-
-export type MatchStatus = 'waiting' | 'in_progress' | 'aborted' | 'finished' | 'abandoned';
-
-export interface MatchRatingChangeView {
-  white?: { before: number; after: number; delta: number };
-  black?: { before: number; after: number; delta: number };
-}
-
-export interface MatchStateSnapshot {
-  id: string;
-  roomCode: string;
-  kind: 'private' | 'ranked';
-  timeControlKey: TimeControlKey;
-  category: TimeControlCategory;
-  initialTimeMs: number | null;
-  incrementMs: number;
-  status: MatchStatus;
-  result: string;
-  terminationReason: string | null;
-  white: {
-    key: string;
-    name: string;
-    isGuest: boolean;
-    elo?: number;
-    connected: boolean;
-  };
-  black: {
-    key: string;
-    name: string;
-    isGuest: boolean;
-    elo?: number;
-    connected: boolean;
-  } | null;
-  startingFen: string;
-  currentFen: string;
-  pgn: string;
-  moves: MoveRecord[];
-  turn: Color;
-  whiteTimeMs: number | null;
-  blackTimeMs: number | null;
-  drawOfferFrom: Color | null;
-  rematchOfferFrom: Color | null;
-  rematchRoomCode: string | null;
-  savedGameId: string | null;
-  ratingChanges: MatchRatingChangeView | null;
-  serverNow: number;
-}
-
-interface SeatInfo {
-  participant: ParticipantIdentity;
-  key: string;
-  elo?: number;
-}
-
-interface ActiveRoom {
-  id: string;
-  roomCode: string;
-  kind: 'private' | 'ranked';
-  timeControl: TimeControlSpec;
-  status: MatchStatus;
-  result: '1-0' | '0-1' | '1/2-1/2' | '*';
-  terminationReason: string | null;
-  white: SeatInfo;
-  black: SeatInfo | null;
-  startingFen: string;
-  currentFen: string;
-  moves: MoveRecord[];
-  pgn: string;
-  positionCounts: Map<string, number>;
-  turn: Color;
-  whiteTimeMs: number | null;
-  blackTimeMs: number | null;
-  lastClockTickAt: number | null;
-  startedAt: Date | null;
-  endedAt: Date | null;
-  drawOfferFrom: Color | null;
-  rematchOfferFrom: Color | null;
-  rematchRoomCode: string | null;
-  rematchMatchId: string | null;
-  savedGameId: string | null;
-  ratingChanges: MatchRatingChangeView | null;
-  sockets: Map<string, Set<RealtimeSocketLike>>;
-  abortTimer: ReturnType<typeof setTimeout> | null;
-  clockTimer: ReturnType<typeof setTimeout> | null;
-  disconnectTimers: Map<string, ReturnType<typeof setTimeout>>;
-}
-
-interface QueueEntry {
-  participant: ParticipantIdentity;
-  key: string;
-  elo: number;
-  socket: RealtimeSocketLike;
-  joinedAt: number;
-}
-
-function positionKey(fen: string): string {
-  return fen.split(' ').slice(0, 4).join(' ');
-}
-
-function generateRoomCode(): string {
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const bytes = crypto.randomBytes(6);
-  let out = '';
-  for (let i = 0; i < 6; i += 1) {
-    out += alphabet[bytes[i]! % alphabet.length];
-  }
-  return out;
-}
-
-function sendJson(socket: RealtimeSocketLike, payload: unknown): void {
-  if (socket.readyState === 1) {
-    socket.send(JSON.stringify(payload));
-  }
-}
 
 export class RealtimeRoomManager {
   private readonly roomsByCode = new Map<string, ActiveRoom>();
   private readonly roomsById = new Map<string, ActiveRoom>();
-  private readonly queues = new Map<TimeControlKey, QueueEntry[]>();
+  private readonly matchmaking = new MatchmakingQueue();
   private readonly socketRooms = new Map<RealtimeSocketLike, Set<string>>();
   private readonly socketIdentities = new Map<RealtimeSocketLike, ParticipantIdentity>();
   private readonly timings: RealtimeTimingConfig;
 
   constructor(
     private readonly db: ServerDb,
-    private readonly eventBus: EventBus,
     private readonly gamesGateway: GamesRealtimeGateway,
     private readonly rankingGateway: RankingRealtimeGateway,
     timings?: Partial<RealtimeTimingConfig>,
@@ -201,190 +75,48 @@ export class RealtimeRoomManager {
 
   dispose(): void {
     for (const room of this.roomsByCode.values()) {
-      this.clearAllRoomTimers(room);
+      clearAllRoomTimers(room);
     }
     this.roomsByCode.clear();
     this.roomsById.clear();
-    this.queues.clear();
+    this.matchmaking.clear();
     this.socketRooms.clear();
     this.socketIdentities.clear();
   }
 
-  private clearAllRoomTimers(room: ActiveRoom): void {
-    if (room.abortTimer) {
-      clearTimeout(room.abortTimer);
-      room.abortTimer = null;
-    }
-    if (room.clockTimer) {
-      clearTimeout(room.clockTimer);
-      room.clockTimer = null;
-    }
-    for (const timer of room.disconnectTimers.values()) {
-      clearTimeout(timer);
-    }
-    room.disconnectTimers.clear();
-  }
-
-  private computeLiveClocks(room: ActiveRoom): {
-    whiteTimeMs: number | null;
-    blackTimeMs: number | null;
-  } {
-    if (
-      room.timeControl.initialTimeMs === null ||
-      room.whiteTimeMs === null ||
-      room.blackTimeMs === null
-    ) {
-      return { whiteTimeMs: null, blackTimeMs: null };
-    }
-    if (room.status !== 'in_progress' || room.lastClockTickAt === null || room.moves.length === 0) {
-      return { whiteTimeMs: room.whiteTimeMs, blackTimeMs: room.blackTimeMs };
-    }
-    const elapsed = Math.max(0, Date.now() - room.lastClockTickAt);
-    if (room.turn === 'w') {
-      return {
-        whiteTimeMs: Math.max(0, room.whiteTimeMs - elapsed),
-        blackTimeMs: room.blackTimeMs,
-      };
-    }
-    return {
-      whiteTimeMs: room.whiteTimeMs,
-      blackTimeMs: Math.max(0, room.blackTimeMs - elapsed),
-    };
-  }
-
   private toSnapshot(room: ActiveRoom): MatchStateSnapshot {
-    const clocks = this.computeLiveClocks(room);
-    const whiteSockets = room.sockets.get(room.white.key);
-    const blackSockets = room.black ? room.sockets.get(room.black.key) : undefined;
-    return {
-      id: room.id,
-      roomCode: room.roomCode,
-      kind: room.kind,
-      timeControlKey: room.timeControl.key,
-      category: room.timeControl.category,
-      initialTimeMs: room.timeControl.initialTimeMs,
-      incrementMs: room.timeControl.incrementMs,
-      status: room.status,
-      result: room.result,
-      terminationReason: room.terminationReason,
-      white: {
-        key: room.white.key,
-        name: room.white.participant.displayName,
-        isGuest: room.white.participant.kind === 'guest',
-        elo: room.white.elo,
-        connected: Boolean(whiteSockets && whiteSockets.size > 0),
-      },
-      black: room.black
-        ? {
-            key: room.black.key,
-            name: room.black.participant.displayName,
-            isGuest: room.black.participant.kind === 'guest',
-            elo: room.black.elo,
-            connected: Boolean(blackSockets && blackSockets.size > 0),
-          }
-        : null,
-      startingFen: room.startingFen,
-      currentFen: room.currentFen,
-      pgn: room.pgn,
-      moves: room.moves,
-      turn: room.turn,
-      whiteTimeMs: clocks.whiteTimeMs,
-      blackTimeMs: clocks.blackTimeMs,
-      drawOfferFrom: room.drawOfferFrom,
-      rematchOfferFrom: room.rematchOfferFrom,
-      rematchRoomCode: room.rematchRoomCode,
-      savedGameId: room.savedGameId,
-      ratingChanges: room.ratingChanges,
-      serverNow: Date.now(),
-    };
-  }
-
-  private broadcastRoom(room: ActiveRoom, event: unknown): void {
-    for (const set of room.sockets.values()) {
-      for (const socket of set) {
-        sendJson(socket, event);
-      }
-    }
+    return roomToSnapshot(room, computeLiveClocks(room));
   }
 
   private broadcastState(room: ActiveRoom): void {
-    this.broadcastRoom(room, {
+    broadcastRoom(room, {
       type: 'match:state',
       match: this.toSnapshot(room),
     });
   }
 
-  private async persistRoom(room: ActiveRoom): Promise<void> {
-    await this.db
-      .update(matches)
-      .set({
-        status: room.status,
-        result: room.result,
-        terminationReason: room.terminationReason,
-        blackUserId:
-          room.black?.participant.kind === 'user' ? room.black.participant.userId : null,
-        blackGuestId:
-          room.black?.participant.kind === 'guest' ? room.black.participant.guestId : null,
-        blackName: room.black ? room.black.participant.displayName : null,
-        currentFen: room.currentFen,
-        pgn: room.pgn,
-        movesJson: room.moves,
-        whiteTimeMs: room.whiteTimeMs,
-        blackTimeMs: room.blackTimeMs,
-        turn: room.turn,
-        startedAt: room.startedAt,
-        endedAt: room.endedAt,
-        rematchMatchId: room.rematchMatchId,
-        savedGameId: room.savedGameId,
-        updatedAt: new Date(),
-      })
-      .where(eq(matches.id, room.id));
+  private scheduleAbort(room: ActiveRoom): void {
+    scheduleFirstMoveAbort(room, this.timings, (target) => {
+      void this.abortMatch(target);
+    });
   }
 
-  private scheduleFirstMoveAbort(room: ActiveRoom): void {
-    if (room.abortTimer) {
-      clearTimeout(room.abortTimer);
-      room.abortTimer = null;
-    }
-    if (room.status !== 'in_progress' || room.moves.length >= 2) {
-      return;
-    }
-    room.abortTimer = setTimeout(() => {
-      void this.abortMatch(room);
-    }, this.timings.firstMoveAbortMs);
-  }
-
-  private scheduleClockTimeout(room: ActiveRoom): void {
-    if (room.clockTimer) {
-      clearTimeout(room.clockTimer);
-      room.clockTimer = null;
-    }
-    if (
-      room.status !== 'in_progress' ||
-      room.timeControl.initialTimeMs === null ||
-      room.moves.length === 0
-    ) {
-      return;
-    }
-    const remaining = room.turn === 'w' ? room.whiteTimeMs : room.blackTimeMs;
-    if (remaining === null) {
-      return;
-    }
-    room.clockTimer = setTimeout(() => {
-      void this.handleTimeout(room, room.turn);
-    }, Math.max(10, remaining));
+  private scheduleTimeout(room: ActiveRoom): void {
+    scheduleClockTimeout(room, (target, color) => {
+      void this.handleTimeout(target, color);
+    });
   }
 
   private async abortMatch(room: ActiveRoom): Promise<void> {
     if (room.status !== 'in_progress' || room.moves.length >= 2) {
       return;
     }
-    this.clearAllRoomTimers(room);
+    clearAllRoomTimers(room);
     room.status = 'aborted';
     room.result = '*';
     room.terminationReason = 'aborted';
     room.endedAt = new Date();
-    await this.persistRoom(room);
+    await persistRoomRecord(this.db, room);
     this.broadcastState(room);
   }
 
@@ -410,23 +142,13 @@ export class RealtimeRoomManager {
     if (room.status !== 'in_progress') {
       return;
     }
-    this.clearAllRoomTimers(room);
+    clearAllRoomTimers(room);
     room.status = finalStatus;
     room.result = result;
     room.terminationReason = terminationReason;
     room.drawOfferFrom = null;
     room.endedAt = new Date();
-    room.pgn = exportPgn({
-      moves: room.moves,
-      startingFen: room.startingFen,
-      headers: {
-        Event: room.kind === 'ranked' ? 'Chess Review Ranked' : 'Chess Review Casual',
-        White: room.white.participant.displayName,
-        Black: room.black?.participant.displayName ?? 'Opponent',
-        Result: result,
-      },
-      result,
-    });
+    room.pgn = buildMatchPgn(room, result);
 
     const whiteUserId =
       room.white.participant.kind === 'user' ? room.white.participant.userId : null;
@@ -451,28 +173,18 @@ export class RealtimeRoomManager {
       }
     }
 
-    await this.eventBus.emit('match.finished', {
-      matchId: room.id,
-      kind: room.kind,
-      category: room.timeControl.category,
-      timeControlKey: room.timeControl.key,
-      whiteUserId,
-      blackUserId,
-      whiteName: room.white.participant.displayName,
-      blackName: room.black?.participant.displayName ?? 'Opponent',
-      result,
-      terminationReason,
-      pgn: room.pgn,
-      startingFen: room.startingFen,
-      finalFen: room.currentFen,
-      playedAt: room.endedAt.toISOString(),
-    });
-
     if (room.kind === 'ranked') {
-      room.ratingChanges = await this.rankingGateway.getMatchRatingChange(room.id);
+      room.ratingChanges = await this.rankingGateway.recordRankedMatch({
+        matchId: room.id,
+        kind: room.kind,
+        category: room.timeControl.category,
+        whiteUserId,
+        blackUserId,
+        result,
+      });
     }
 
-    await this.persistRoom(room);
+    await persistRoomRecord(this.db, room);
     this.broadcastState(room);
   }
 
@@ -483,109 +195,13 @@ export class RealtimeRoomManager {
     black: SeatInfo | null;
     status: MatchStatus;
   }): Promise<ActiveRoom> {
-    if (this.roomsByCode.size >= this.timings.maxActiveRooms) {
-      // Prune ended rooms before rejecting
-      for (const [code, existing] of this.roomsByCode.entries()) {
-        if (existing.status !== 'waiting' && existing.status !== 'in_progress') {
-          let activeSocketCount = 0;
-          for (const set of existing.sockets.values()) {
-            activeSocketCount += set.size;
-          }
-          if (activeSocketCount === 0) {
-            this.roomsByCode.delete(code);
-            this.roomsById.delete(existing.id);
-          }
-        }
-      }
-      if (this.roomsByCode.size >= this.timings.maxActiveRooms) {
-        throw new ConflictError('Server room capacity reached, please try again later', 'ROOM_LIMIT');
-      }
-    }
-
-    const roomCode = generateRoomCode();
-    const now = new Date();
-    const startingFen = INITIAL_FEN;
-    const effectiveInitialTimeMs =
-      params.timeControl.initialTimeMs !== null
-        ? (this.timings.initialTimeOverrideMs ?? params.timeControl.initialTimeMs)
-        : null;
-    const [inserted] = await this.db
-      .insert(matches)
-      .values({
-        roomCode,
-        kind: params.kind,
-        timeControlKey: params.timeControl.key,
-        category: params.timeControl.category,
-        initialTimeMs: effectiveInitialTimeMs,
-        incrementMs: params.timeControl.incrementMs,
-        status: params.status,
-        result: '*',
-        whiteUserId:
-          params.white.participant.kind === 'user' ? params.white.participant.userId : null,
-        whiteGuestId:
-          params.white.participant.kind === 'guest' ? params.white.participant.guestId : null,
-        whiteName: params.white.participant.displayName,
-        blackUserId:
-          params.black?.participant.kind === 'user' ? params.black.participant.userId : null,
-        blackGuestId:
-          params.black?.participant.kind === 'guest' ? params.black.participant.guestId : null,
-        blackName: params.black ? params.black.participant.displayName : null,
-        startingFen,
-        currentFen: startingFen,
-        pgn: '',
-        movesJson: [],
-        whiteTimeMs: effectiveInitialTimeMs,
-        blackTimeMs: effectiveInitialTimeMs,
-        turn: 'w',
-        startedAt: params.status === 'in_progress' ? now : null,
-      })
-      .returning();
-
-    if (!inserted) {
-      throw new Error('Failed to create match record');
-    }
-
-    const positionCounts = new Map<string, number>();
-    positionCounts.set(positionKey(startingFen), 1);
-
-    const room: ActiveRoom = {
-      id: inserted.id,
-      roomCode,
-      kind: params.kind,
-      timeControl: params.timeControl,
-      status: params.status,
-      result: '*',
-      terminationReason: null,
-      white: params.white,
-      black: params.black,
-      startingFen,
-      currentFen: startingFen,
-      moves: [],
-      pgn: '',
-      positionCounts,
-      turn: 'w',
-      whiteTimeMs: effectiveInitialTimeMs,
-      blackTimeMs: effectiveInitialTimeMs,
-      lastClockTickAt: null,
-      startedAt: params.status === 'in_progress' ? now : null,
-      endedAt: null,
-      drawOfferFrom: null,
-      rematchOfferFrom: null,
-      rematchRoomCode: null,
-      rematchMatchId: null,
-      savedGameId: null,
-      ratingChanges: null,
-      sockets: new Map(),
-      abortTimer: null,
-      clockTimer: null,
-      disconnectTimers: new Map(),
-    };
-
-    this.roomsByCode.set(roomCode, room);
+    pruneEndedRooms(this.roomsByCode, this.roomsById, this.timings.maxActiveRooms);
+    const room = await insertRoomRecord(this.db, this.timings, params);
+    this.roomsByCode.set(room.roomCode, room);
     this.roomsById.set(room.id, room);
 
     if (room.status === 'in_progress') {
-      this.scheduleFirstMoveAbort(room);
+      this.scheduleAbort(room);
     }
 
     return room;
@@ -629,21 +245,18 @@ export class RealtimeRoomManager {
     if (room.status !== 'waiting') {
       return;
     }
-    this.clearAllRoomTimers(room);
+    clearAllRoomTimers(room);
     room.status = 'aborted';
     room.result = '*';
     room.terminationReason = 'aborted';
     room.endedAt = new Date();
-    await this.persistRoom(room);
+    await persistRoomRecord(this.db, room);
     this.broadcastState(room);
     this.roomsByCode.delete(room.roomCode);
     this.roomsById.delete(room.id);
   }
 
-  async cancelWaitingRoom(
-    participant: ParticipantIdentity,
-    rawCode: string,
-  ): Promise<void> {
+  async cancelWaitingRoom(participant: ParticipantIdentity, rawCode: string): Promise<void> {
     const code = rawCode.trim().toUpperCase();
     const room = await this.ensureRoomLoaded(code);
     if (!room) {
@@ -680,91 +293,19 @@ export class RealtimeRoomManager {
       return cached;
     }
 
-    const [row] = await this.db
-      .select()
-      .from(matches)
-      .where(eq(matches.roomCode, code))
-      .limit(1);
-
-    if (!row) {
+    const room = await loadRoomFromDbByCode(this.db, this.rankingGateway, code);
+    if (!room) {
       return null;
     }
-
-    const tc = getTimeControl(row.timeControlKey);
-    if (!tc) {
-      return null;
-    }
-
-    const whiteParticipant: ParticipantIdentity = row.whiteUserId
-      ? { kind: 'user', userId: row.whiteUserId, displayName: row.whiteName }
-      : { kind: 'guest', guestId: row.whiteGuestId ?? '', displayName: row.whiteName };
-
-    const blackParticipant: ParticipantIdentity | null = row.blackUserId
-      ? { kind: 'user', userId: row.blackUserId, displayName: row.blackName ?? 'Opponent' }
-      : row.blackGuestId
-        ? { kind: 'guest', guestId: row.blackGuestId, displayName: row.blackName ?? 'Guest' }
-        : null;
-
-    const whiteSeat: SeatInfo = {
-      participant: whiteParticipant,
-      key: participantKey(whiteParticipant),
-    };
-    const blackSeat: SeatInfo | null = blackParticipant
-      ? { participant: blackParticipant, key: participantKey(blackParticipant) }
-      : null;
-
-    const positionCounts = new Map<string, number>();
-    positionCounts.set(positionKey(row.startingFen), 1);
-    for (const mv of row.movesJson) {
-      const pKey = positionKey(mv.fenAfter);
-      positionCounts.set(pKey, (positionCounts.get(pKey) ?? 0) + 1);
-    }
-
-    const status = row.status as MatchStatus;
-    const room: ActiveRoom = {
-      id: row.id,
-      roomCode: row.roomCode,
-      kind: row.kind as 'private' | 'ranked',
-      timeControl: tc,
-      status,
-      result: row.result as '1-0' | '0-1' | '1/2-1/2' | '*',
-      terminationReason: row.terminationReason,
-      white: whiteSeat,
-      black: blackSeat,
-      startingFen: row.startingFen,
-      currentFen: row.currentFen,
-      moves: row.movesJson,
-      pgn: row.pgn,
-      positionCounts,
-      turn: row.turn as Color,
-      whiteTimeMs: row.whiteTimeMs,
-      blackTimeMs: row.blackTimeMs,
-      lastClockTickAt: status === 'in_progress' && row.movesJson.length > 0 ? Date.now() : null,
-      startedAt: row.startedAt,
-      endedAt: row.endedAt,
-      drawOfferFrom: null,
-      rematchOfferFrom: null,
-      rematchRoomCode: null,
-      rematchMatchId: row.rematchMatchId,
-      savedGameId: row.savedGameId,
-      ratingChanges:
-        row.kind === 'ranked' && (status === 'finished' || status === 'abandoned')
-          ? await this.rankingGateway.getMatchRatingChange(row.id)
-          : null,
-      sockets: new Map(),
-      abortTimer: null,
-      clockTimer: null,
-      disconnectTimers: new Map(),
-    };
 
     this.roomsByCode.set(room.roomCode, room);
     this.roomsById.set(room.id, room);
 
-    if (status === 'in_progress') {
+    if (room.status === 'in_progress') {
       if (room.moves.length < 2) {
-        this.scheduleFirstMoveAbort(room);
+        this.scheduleAbort(room);
       }
-      this.scheduleClockTimeout(room);
+      this.scheduleTimeout(room);
     }
 
     return room;
@@ -792,8 +333,8 @@ export class RealtimeRoomManager {
     room.black = { participant: joiner, key: joinerKey };
     room.status = 'in_progress';
     room.startedAt = new Date();
-    await this.persistRoom(room);
-    this.scheduleFirstMoveAbort(room);
+    await persistRoomRecord(this.db, room);
+    this.scheduleAbort(room);
     this.broadcastState(room);
 
     return this.toSnapshot(room);
@@ -805,18 +346,7 @@ export class RealtimeRoomManager {
     if (active) {
       return this.toSnapshot(active);
     }
-
-    const [row] = await this.db
-      .select()
-      .from(matches)
-      .where(eq(matches.roomCode, code))
-      .limit(1);
-
-    if (!row) {
-      throw new NotFoundError('Room not found', 'ROOM_NOT_FOUND');
-    }
-
-    return this.rowToSnapshot(row);
+    return fetchMatchSnapshotByCode(this.db, this.rankingGateway, code);
   }
 
   async getMatchSnapshotById(matchId: string): Promise<MatchStateSnapshot> {
@@ -824,68 +354,7 @@ export class RealtimeRoomManager {
     if (active) {
       return this.toSnapshot(active);
     }
-    const [row] = await this.db
-      .select()
-      .from(matches)
-      .where(eq(matches.id, matchId))
-      .limit(1);
-    if (!row) {
-      throw new NotFoundError('Match not found', 'MATCH_NOT_FOUND');
-    }
-    return this.rowToSnapshot(row);
-  }
-
-  private async rowToSnapshot(row: typeof matches.$inferSelect): Promise<MatchStateSnapshot> {
-    const whiteKey = row.whiteUserId
-      ? `user:${row.whiteUserId}`
-      : `guest:${row.whiteGuestId ?? ''}`;
-    const blackKey = row.blackUserId
-      ? `user:${row.blackUserId}`
-      : row.blackGuestId
-        ? `guest:${row.blackGuestId}`
-        : null;
-    const ratingChanges =
-      row.kind === 'ranked' ? await this.rankingGateway.getMatchRatingChange(row.id) : null;
-
-    return {
-      id: row.id,
-      roomCode: row.roomCode,
-      kind: row.kind as 'private' | 'ranked',
-      timeControlKey: row.timeControlKey as TimeControlKey,
-      category: row.category as TimeControlCategory,
-      initialTimeMs: row.initialTimeMs,
-      incrementMs: row.incrementMs,
-      status: row.status as MatchStatus,
-      result: row.result,
-      terminationReason: row.terminationReason,
-      white: {
-        key: whiteKey,
-        name: row.whiteName,
-        isGuest: !row.whiteUserId,
-        connected: false,
-      },
-      black: blackKey
-        ? {
-            key: blackKey,
-            name: row.blackName ?? 'Opponent',
-            isGuest: !row.blackUserId,
-            connected: false,
-          }
-        : null,
-      startingFen: row.startingFen,
-      currentFen: row.currentFen,
-      pgn: row.pgn,
-      moves: row.movesJson,
-      turn: row.turn as Color,
-      whiteTimeMs: row.whiteTimeMs,
-      blackTimeMs: row.blackTimeMs,
-      drawOfferFrom: null,
-      rematchOfferFrom: null,
-      rematchRoomCode: null,
-      savedGameId: row.savedGameId,
-      ratingChanges,
-      serverNow: Date.now(),
-    };
+    return fetchMatchSnapshotById(this.db, this.rankingGateway, matchId);
   }
 
   attachSocketIdentity(socket: RealtimeSocketLike, participant: ParticipantIdentity): void {
@@ -943,7 +412,11 @@ export class RealtimeRoomManager {
     }
   }
 
-  private attachSocketToRoom(socket: RealtimeSocketLike, room: ActiveRoom, participant: ParticipantIdentity): void {
+  private attachSocketToRoom(
+    socket: RealtimeSocketLike,
+    room: ActiveRoom,
+    participant: ParticipantIdentity,
+  ): void {
     this.detachSocketFromOtherRooms(socket, participant, room.roomCode);
     const key = participantKey(participant);
     let set = room.sockets.get(key);
@@ -964,7 +437,7 @@ export class RealtimeRoomManager {
     if (pendingDisconnect) {
       clearTimeout(pendingDisconnect);
       room.disconnectTimers.delete(key);
-      this.broadcastRoom(room, {
+      broadcastRoom(room, {
         type: 'player:reconnected',
         roomCode: room.roomCode,
         playerKey: key,
@@ -990,11 +463,8 @@ export class RealtimeRoomManager {
 
     const key = participantKey(participant);
     const isPlayer = room.white.key === key || room.black?.key === key;
-    if (!isPlayer) {
-      // Allow auto-joining a waiting private room via WebSocket room:join as well
-      if (room.kind === 'private' && room.status === 'waiting' && room.black === null) {
-        await this.joinPrivateRoom(participant, code);
-      }
+    if (!isPlayer && room.kind === 'private' && room.status === 'waiting' && room.black === null) {
+      await this.joinPrivateRoom(participant, code);
     }
 
     this.attachSocketToRoom(socket, room, participant);
@@ -1025,51 +495,28 @@ export class RealtimeRoomManager {
       return;
     }
 
-    // Remove from any existing queues first
     this.handleLeaveQueue(socket, participant);
 
     const elo = await this.rankingGateway.getRatingForUser(participant.userId, tc.category);
     const key = participantKey(participant);
-    const queue = (this.queues.get(tc.key) ?? []).filter((entry) => entry.socket.readyState === 1);
+    const outcome = this.matchmaking.enqueueOrMatch(tc.key, {
+      participant,
+      key,
+      elo,
+      socket,
+    });
 
-    // Find another player in queue (different userId) with closest Elo
-    let opponentIdx = -1;
-    let bestEloDiff = Number.POSITIVE_INFINITY;
-    for (let i = 0; i < queue.length; i += 1) {
-      const entry = queue[i]!;
-      if (entry.key === key) {
-        continue;
-      }
-      const diff = Math.abs(entry.elo - elo);
-      if (diff < bestEloDiff) {
-        bestEloDiff = diff;
-        opponentIdx = i;
-      }
-    }
-    if (opponentIdx === -1) {
-      queue.push({
-        participant,
-        key,
-        elo,
-        socket,
-        joinedAt: Date.now(),
-      });
-      this.queues.set(tc.key, queue);
+    if (!outcome.matched) {
       sendJson(socket, {
         type: 'queue:waiting',
         timeControlKey: tc.key,
         elo,
-        queueSize: queue.length,
+        queueSize: outcome.queueSize,
       });
       return;
     }
 
-    const [opponent] = queue.splice(opponentIdx, 1);
-    this.queues.set(tc.key, queue);
-    if (!opponent) {
-      return;
-    }
-
+    const { opponent } = outcome;
     const assignOpponentWhite = crypto.randomInt(0, 2) === 0;
     const whiteSeat: SeatInfo = assignOpponentWhite
       ? { participant: opponent.participant, key: opponent.key, elo: opponent.elo }
@@ -1096,21 +543,8 @@ export class RealtimeRoomManager {
   }
 
   handleLeaveQueue(socket: RealtimeSocketLike, participant?: ParticipantIdentity): void {
-    const key = participant ? participantKey(participant) : null;
-    for (const [tcKey, entries] of this.queues.entries()) {
-      const filtered = entries.filter(
-        (entry) => entry.socket !== socket && (key ? entry.key !== key : true),
-      );
-      this.queues.set(tcKey, filtered);
-    }
+    this.matchmaking.remove(socket, participant);
     sendJson(socket, { type: 'queue:left' });
-  }
-
-  private getParticipantColor(room: ActiveRoom, participant: ParticipantIdentity): Color | null {
-    const key = participantKey(participant);
-    if (room.white.key === key) return 'w';
-    if (room.black?.key === key) return 'b';
-    return null;
   }
 
   async handleMove(
@@ -1138,7 +572,7 @@ export class RealtimeRoomManager {
       return;
     }
 
-    const playerColor = this.getParticipantColor(room, participant);
+    const playerColor = getParticipantColor(room, participant);
     if (!playerColor) {
       sendJson(socket, {
         type: 'error',
@@ -1157,40 +591,14 @@ export class RealtimeRoomManager {
       return;
     }
 
-    // Deduct elapsed clock time if clock has started (from 2nd ply onward)
     const now = Date.now();
-    if (
-      room.timeControl.initialTimeMs !== null &&
-      room.moves.length >= 1 &&
-      room.lastClockTickAt !== null
-    ) {
-      const elapsed = Math.max(0, now - room.lastClockTickAt);
-      if (playerColor === 'w' && room.whiteTimeMs !== null) {
-        room.whiteTimeMs = Math.max(0, room.whiteTimeMs - elapsed);
-        if (room.whiteTimeMs <= 0) {
-          await this.handleTimeout(room, 'w');
-          return;
-        }
-      } else if (playerColor === 'b' && room.blackTimeMs !== null) {
-        room.blackTimeMs = Math.max(0, room.blackTimeMs - elapsed);
-        if (room.blackTimeMs <= 0) {
-          await this.handleTimeout(room, 'b');
-          return;
-        }
-      }
+    if (deductElapsedClockOnMove(room, playerColor, now)) {
+      await this.handleTimeout(room, playerColor);
+      return;
     }
 
-    const applied = applyMove(
-      room.currentFen,
-      {
-        from: payload.from as Square,
-        to: payload.to as Square,
-        promotion: payload.promotion,
-      },
-      room.moves.length + 1,
-    );
-
-    if (!applied) {
+    const moveOutcome = applyValidatedRoomMove(room, payload, now);
+    if (moveOutcome.kind === 'invalid') {
       sendJson(socket, {
         type: 'error',
         code: 'INVALID_MOVE',
@@ -1199,64 +607,25 @@ export class RealtimeRoomManager {
       return;
     }
 
-    // Add increment to the player who just moved (once clocks are running, or on every move)
-    if (room.timeControl.initialTimeMs !== null && room.timeControl.incrementMs > 0) {
-      if (playerColor === 'w' && room.whiteTimeMs !== null) {
-        room.whiteTimeMs += room.timeControl.incrementMs;
-      } else if (playerColor === 'b' && room.blackTimeMs !== null) {
-        room.blackTimeMs += room.timeControl.incrementMs;
-      }
-    }
+    applyClockIncrement(room, playerColor);
 
-    room.moves.push(applied.move);
-    room.currentFen = applied.fenAfter;
-    room.turn = room.turn === 'w' ? 'b' : 'w';
-    room.lastClockTickAt = now;
-    room.drawOfferFrom = null;
-
-    const pKey = positionKey(applied.fenAfter);
-    const occurrences = (room.positionCounts.get(pKey) ?? 0) + 1;
-    room.positionCounts.set(pKey, occurrences);
-
-    // Clear or reset first-move auto-abort timer
     if (room.moves.length >= 2) {
       if (room.abortTimer) {
         clearTimeout(room.abortTimer);
         room.abortTimer = null;
       }
     } else {
-      this.scheduleFirstMoveAbort(room);
+      this.scheduleAbort(room);
     }
 
-    if (applied.gameOver.isOver && applied.gameOver.result !== '*') {
-      await this.finalizeMatch(
-        room,
-        'finished',
-        applied.gameOver.result,
-        applied.gameOver.reason ?? 'game_over',
-      );
+    if (moveOutcome.kind === 'game_over') {
+      await this.finalizeMatch(room, 'finished', moveOutcome.result, moveOutcome.reason);
       return;
     }
 
-    if (occurrences >= 3) {
-      await this.finalizeMatch(room, 'finished', '1/2-1/2', 'threefold_repetition');
-      return;
-    }
-
-    room.pgn = exportPgn({
-      moves: room.moves,
-      startingFen: room.startingFen,
-      headers: {
-        Event: room.kind === 'ranked' ? 'Chess Review Ranked' : 'Chess Review Casual',
-        White: room.white.participant.displayName,
-        Black: room.black?.participant.displayName ?? 'Opponent',
-        Result: '*',
-      },
-      result: '*',
-    });
-
-    this.scheduleClockTimeout(room);
-    await this.persistRoom(room);
+    room.pgn = buildMatchPgn(room, '*');
+    this.scheduleTimeout(room);
+    await persistRoomRecord(this.db, room);
     this.broadcastState(room);
   }
 
@@ -1270,7 +639,7 @@ export class RealtimeRoomManager {
       sendJson(socket, { type: 'error', code: 'MATCH_NOT_ACTIVE', message: 'Match is not active' });
       return;
     }
-    const color = this.getParticipantColor(room, participant);
+    const color = getParticipantColor(room, participant);
     if (!color) {
       sendJson(socket, { type: 'error', code: 'NOT_A_PLAYER', message: 'Not a match player' });
       return;
@@ -1290,7 +659,7 @@ export class RealtimeRoomManager {
       sendJson(socket, { type: 'error', code: 'MATCH_NOT_ACTIVE', message: 'Match is not active' });
       return;
     }
-    const color = this.getParticipantColor(room, participant);
+    const color = getParticipantColor(room, participant);
     if (!color) {
       sendJson(socket, { type: 'error', code: 'NOT_A_PLAYER', message: 'Not a match player' });
       return;
@@ -1310,17 +679,15 @@ export class RealtimeRoomManager {
       return;
     }
 
-    if (action === 'accept') {
-      if (!room.drawOfferFrom || room.drawOfferFrom === color) {
-        sendJson(socket, {
-          type: 'error',
-          code: 'NO_DRAW_OFFER',
-          message: 'No pending draw offer from opponent',
-        });
-        return;
-      }
-      await this.finalizeMatch(room, 'finished', '1/2-1/2', 'draw_agreement');
+    if (!room.drawOfferFrom || room.drawOfferFrom === color) {
+      sendJson(socket, {
+        type: 'error',
+        code: 'NO_DRAW_OFFER',
+        message: 'No pending draw offer from opponent',
+      });
+      return;
     }
+    await this.finalizeMatch(room, 'finished', '1/2-1/2', 'draw_agreement');
   }
 
   async handleRematchAction(
@@ -1342,7 +709,7 @@ export class RealtimeRoomManager {
       });
       return;
     }
-    const color = this.getParticipantColor(room, participant);
+    const color = getParticipantColor(room, participant);
     if (!color) {
       sendJson(socket, { type: 'error', code: 'NOT_A_PLAYER', message: 'Not a match player' });
       return;
@@ -1371,7 +738,6 @@ export class RealtimeRoomManager {
       return;
     }
 
-    // Create rematch with swapped colors
     const nextRoom = await this.insertNewMatchRecord({
       kind: room.kind,
       timeControl: room.timeControl,
@@ -1383,9 +749,8 @@ export class RealtimeRoomManager {
     room.rematchMatchId = nextRoom.id;
     room.rematchRoomCode = nextRoom.roomCode;
     room.rematchOfferFrom = null;
-    await this.persistRoom(room);
+    await persistRoomRecord(this.db, room);
 
-    // Move connected sockets from old room into new room automatically
     for (const [pKey, socketSet] of Array.from(room.sockets.entries())) {
       const seatParticipant =
         nextRoom.white.key === pKey
@@ -1399,7 +764,7 @@ export class RealtimeRoomManager {
       }
     }
 
-    this.broadcastRoom(nextRoom, {
+    broadcastRoom(nextRoom, {
       type: 'rematch:created',
       roomCode: nextRoom.roomCode,
       match: this.toSnapshot(nextRoom),
@@ -1433,7 +798,7 @@ export class RealtimeRoomManager {
       }
 
       if (room.status === 'in_progress' && (room.white.key === key || room.black?.key === key)) {
-        this.broadcastRoom(room, {
+        broadcastRoom(room, {
           type: 'player:disconnected',
           roomCode: room.roomCode,
           playerKey: key,

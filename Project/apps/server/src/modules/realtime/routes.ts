@@ -1,7 +1,13 @@
+import {
+  rankedTimeControlKeySchema,
+  roomCodeSchema,
+  timeControlKeySchema,
+} from '@chess/contracts';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import type { AuthUser } from '../../shared/auth.js';
+import { extractAccessToken, type AuthUser } from '../../shared/auth.js';
 import { UnauthorizedError } from '../../shared/errors.js';
+import { buildRouteRateLimit } from '../../shared/rateLimit.js';
 import {
   resolveOptionalParticipant,
   type GuestAuthService,
@@ -16,11 +22,11 @@ const guestTokenBodySchema = z
   .optional();
 
 const createRoomBodySchema = z.object({
-  timeControlKey: z.enum(['1+0', '2+1', '3+2', '5+0', '10+0', '15+10', 'unlimited']),
+  timeControlKey: timeControlKeySchema,
 });
 
 const roomCodeParamsSchema = z.object({
-  roomCode: z.string().trim().min(4).max(16),
+  roomCode: roomCodeSchema,
 });
 
 const matchIdParamsSchema = z.object({
@@ -28,75 +34,36 @@ const matchIdParamsSchema = z.object({
 });
 
 const wsClientMessageSchema = z.discriminatedUnion('type', [
-  z.object({
-    type: z.literal('room:join'),
-    roomCode: z.string().trim().min(4).max(16),
-  }),
-  z.object({
-    type: z.literal('room:leave'),
-    roomCode: z.string().trim().min(4).max(16).optional(),
-  }),
-  z.object({
-    type: z.literal('queue:join'),
-    timeControlKey: z.enum(['1+0', '2+1', '3+2', '5+0', '10+0', '15+10']),
-  }),
-  z.object({
-    type: z.literal('queue:leave'),
-  }),
+  z.object({ type: z.literal('room:join'), roomCode: roomCodeSchema }),
+  z.object({ type: z.literal('room:leave'), roomCode: roomCodeSchema.optional() }),
+  z.object({ type: z.literal('queue:join'), timeControlKey: rankedTimeControlKeySchema }),
+  z.object({ type: z.literal('queue:leave') }),
   z.object({
     type: z.literal('move'),
-    roomCode: z.string().trim().min(4).max(16),
+    roomCode: roomCodeSchema,
     from: z.string().regex(/^[a-h][1-8]$/),
     to: z.string().regex(/^[a-h][1-8]$/),
     promotion: z.enum(['q', 'r', 'b', 'n']).optional(),
   }),
-  z.object({
-    type: z.literal('resign'),
-    roomCode: z.string().trim().min(4).max(16),
-  }),
-  z.object({
-    type: z.literal('draw:offer'),
-    roomCode: z.string().trim().min(4).max(16),
-  }),
-  z.object({
-    type: z.literal('draw:accept'),
-    roomCode: z.string().trim().min(4).max(16),
-  }),
-  z.object({
-    type: z.literal('draw:decline'),
-    roomCode: z.string().trim().min(4).max(16),
-  }),
-  z.object({
-    type: z.literal('rematch:offer'),
-    roomCode: z.string().trim().min(4).max(16),
-  }),
-  z.object({
-    type: z.literal('rematch:accept'),
-    roomCode: z.string().trim().min(4).max(16),
-  }),
-  z.object({
-    type: z.literal('ping'),
-  }),
+  z.object({ type: z.literal('resign'), roomCode: roomCodeSchema }),
+  z.object({ type: z.literal('draw:offer'), roomCode: roomCodeSchema }),
+  z.object({ type: z.literal('draw:accept'), roomCode: roomCodeSchema }),
+  z.object({ type: z.literal('draw:decline'), roomCode: roomCodeSchema }),
+  z.object({ type: z.literal('rematch:offer'), roomCode: roomCodeSchema }),
+  z.object({ type: z.literal('rematch:accept'), roomCode: roomCodeSchema }),
+  z.object({ type: z.literal('ping') }),
 ]);
 
 function extractHttpTokens(request: FastifyRequest): {
   accessToken: string | null;
   guestToken: string | null;
 } {
-  const authHeader = request.headers.authorization;
-  const bearerToken =
-    typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
-      ? authHeader.slice(7).trim()
-      : null;
-
-  const accessCookie =
-    typeof request.cookies?.access_token === 'string' ? request.cookies.access_token : null;
-
   const guestHeader = request.headers['x-guest-token'];
-  const guestToken = typeof guestHeader === 'string' && guestHeader.length > 0 ? guestHeader : null;
+  const guestToken =
+    typeof guestHeader === 'string' && guestHeader.length > 0 ? guestHeader : null;
 
   return {
-    accessToken: bearerToken || accessCookie,
+    accessToken: extractAccessToken(request),
     guestToken,
   };
 }
@@ -126,14 +93,7 @@ export function registerRealtimeRoutes(
   app.post(
     '/api/realtime/guest-token',
     {
-      config: deps.disableRateLimit
-        ? undefined
-        : {
-            rateLimit: {
-              max: 30,
-              timeWindow: '1 minute',
-            },
-          },
+      config: buildRouteRateLimit(30, '1 minute', deps.disableRateLimit),
     },
     async (request, reply) => {
       const body = guestTokenBodySchema.parse(request.body);
@@ -183,12 +143,13 @@ export function registerRealtimeRoutes(
 
   app.get('/ws', { websocket: true }, async (socket, request) => {
     const query = request.query as { token?: string } | undefined;
-    const queryToken = typeof query?.token === 'string' && query.token.length > 0 ? query.token : null;
-    const { accessToken: headerOrCookieAccess, guestToken: headerGuest } = extractHttpTokens(request);
+    const queryToken =
+      typeof query?.token === 'string' && query.token.length > 0 ? query.token : null;
+    const { accessToken: headerOrCookieAccess, guestToken: headerGuest } =
+      extractHttpTokens(request);
 
     let participant: ParticipantIdentity | null = null;
     try {
-      // Try user JWT from cookie/header/query first, then guest JWT from header/query.
       participant = await resolveOptionalParticipant({
         accessToken: headerOrCookieAccess ?? queryToken,
         guestToken: headerGuest ?? queryToken,

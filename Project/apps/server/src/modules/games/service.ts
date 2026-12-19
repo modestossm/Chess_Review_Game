@@ -1,4 +1,4 @@
-import { and, count, desc, eq, or } from 'drizzle-orm';
+import { and, count, desc, eq, or, sql } from 'drizzle-orm';
 import type { ServerDb } from '../../shared/db.js';
 import { NotFoundError } from '../../shared/errors.js';
 import type { EventBus } from '../../shared/events.js';
@@ -80,7 +80,6 @@ export interface CreateOnlineGameInput {
 export interface GamesPublicApi {
   verifyGameOwnership(gameId: string, userId: string): Promise<boolean>;
   getGameMetadataById(gameId: string): Promise<PublicGameSummary | null>;
-  markReviewStatus(gameId: string, status: 'pending' | 'completed'): Promise<void>;
   createOnlineGame(input: CreateOnlineGameInput): Promise<GameRecord | null>;
 }
 
@@ -132,19 +131,31 @@ function toPublicSummary(row: typeof games.$inferSelect): PublicGameSummary {
   };
 }
 
+type DbLike = Pick<ServerDb, 'select' | 'insert'>;
+
 export class GamesService implements GamesPublicApi {
+  private readonly unsubscribeReviewSaved: () => void;
+
   constructor(
     private readonly db: ServerDb,
     private readonly eventBus: EventBus,
   ) {
-    this.eventBus.on('review.saved', async ({ gameId }) => {
+    this.unsubscribeReviewSaved = this.eventBus.on('review.saved', async ({ gameId }) => {
       await this.markReviewStatus(gameId, 'completed');
     });
   }
 
-  async createGame(userId: string, input: CreateGameInput): Promise<{ game: GameRecord; created: boolean }> {
+  dispose(): void {
+    this.unsubscribeReviewSaved();
+  }
+
+  private async createGameWithDb(
+    db: DbLike,
+    userId: string,
+    input: CreateGameInput,
+  ): Promise<{ game: GameRecord; created: boolean }> {
     if (input.clientId) {
-      const [existing] = await this.db
+      const [existing] = await db
         .select()
         .from(games)
         .where(and(eq(games.userId, userId), eq(games.clientId, input.clientId)))
@@ -158,7 +169,7 @@ export class GamesService implements GamesPublicApi {
     const playedAtDate = input.playedAt ? new Date(input.playedAt) : new Date();
     const validPlayedAt = Number.isNaN(playedAtDate.getTime()) ? new Date() : playedAtDate;
 
-    const [inserted] = await this.db
+    const [inserted] = await db
       .insert(games)
       .values({
         userId,
@@ -185,25 +196,34 @@ export class GamesService implements GamesPublicApi {
     return { game: toGameRecord(inserted), created: true };
   }
 
+  async createGame(
+    userId: string,
+    input: CreateGameInput,
+  ): Promise<{ game: GameRecord; created: boolean }> {
+    return this.createGameWithDb(this.db, userId, input);
+  }
+
   async importBatch(
     userId: string,
     items: CreateGameInput[],
   ): Promise<{ imported: number; skipped: number; games: GameRecord[] }> {
-    const resultGames: GameRecord[] = [];
-    let imported = 0;
-    let skipped = 0;
+    return this.db.transaction(async (tx) => {
+      const resultGames: GameRecord[] = [];
+      let imported = 0;
+      let skipped = 0;
 
-    for (const item of items) {
-      const { game, created } = await this.createGame(userId, item);
-      resultGames.push(game);
-      if (created) {
-        imported += 1;
-      } else {
-        skipped += 1;
+      for (const item of items) {
+        const { game, created } = await this.createGameWithDb(tx, userId, item);
+        resultGames.push(game);
+        if (created) {
+          imported += 1;
+        } else {
+          skipped += 1;
+        }
       }
-    }
 
-    return { imported, skipped, games: resultGames };
+      return { imported, skipped, games: resultGames };
+    });
   }
 
   async createOnlineGame(input: CreateOnlineGameInput): Promise<GameRecord | null> {
@@ -318,50 +338,45 @@ export class GamesService implements GamesPublicApi {
   }
 
   async getStats(userId: string): Promise<GameStats> {
-    const rows = await this.db
+    const participantClause = or(eq(games.userId, userId), eq(games.opponentUserId, userId));
+
+    const effectiveColorSql = sql`CASE
+      WHEN ${games.mode} = 'online' AND ${games.opponentUserId} = ${userId} THEN
+        CASE WHEN ${games.humanColor} = 'w' THEN 'b' WHEN ${games.humanColor} = 'b' THEN 'w' ELSE NULL END
+      ELSE ${games.humanColor}
+    END`;
+
+    const [agg] = await this.db
       .select({
-        userId: games.userId,
-        opponentUserId: games.opponentUserId,
-        mode: games.mode,
-        result: games.result,
-        humanColor: games.humanColor,
-        reviewStatus: games.reviewStatus,
+        totalGames: sql<number>`count(*)::int`,
+        reviewedGames: sql<number>`count(*) filter (where ${games.reviewStatus} = 'completed')::int`,
+        draws: sql<number>`count(*) filter (where ${games.result} = '1/2-1/2')::int`,
+        wins: sql<number>`count(*) filter (where (${effectiveColorSql} = 'w' and ${games.result} = '1-0') or (${effectiveColorSql} = 'b' and ${games.result} = '0-1'))::int`,
+        losses: sql<number>`count(*) filter (where (${effectiveColorSql} = 'w' and ${games.result} = '0-1') or (${effectiveColorSql} = 'b' and ${games.result} = '1-0'))::int`,
       })
       .from(games)
-      .where(or(eq(games.userId, userId), eq(games.opponentUserId, userId)));
+      .where(participantClause);
 
-    let wins = 0;
-    let losses = 0;
-    let draws = 0;
-    let reviewedGames = 0;
+    const modeRows = await this.db
+      .select({
+        mode: games.mode,
+        total: sql<number>`count(*)::int`,
+      })
+      .from(games)
+      .where(participantClause)
+      .groupBy(games.mode);
+
     const byMode: Record<string, number> = {};
-
-    for (const row of rows) {
-      byMode[row.mode] = (byMode[row.mode] ?? 0) + 1;
-      if (row.reviewStatus === 'completed') {
-        reviewedGames += 1;
-      }
-      let effectiveColor = row.humanColor;
-      if (row.mode === 'online' && row.opponentUserId === userId) {
-        effectiveColor = effectiveColor === 'w' ? 'b' : effectiveColor === 'b' ? 'w' : null;
-      }
-      if (row.result === '1/2-1/2') {
-        draws += 1;
-      } else if (effectiveColor === 'w') {
-        if (row.result === '1-0') wins += 1;
-        else if (row.result === '0-1') losses += 1;
-      } else if (effectiveColor === 'b') {
-        if (row.result === '0-1') wins += 1;
-        else if (row.result === '1-0') losses += 1;
-      }
+    for (const row of modeRows) {
+      byMode[row.mode] = Number(row.total);
     }
 
     return {
-      totalGames: rows.length,
-      reviewedGames,
-      wins,
-      losses,
-      draws,
+      totalGames: Number(agg?.totalGames ?? 0),
+      reviewedGames: Number(agg?.reviewedGames ?? 0),
+      wins: Number(agg?.wins ?? 0),
+      losses: Number(agg?.losses ?? 0),
+      draws: Number(agg?.draws ?? 0),
       byMode,
     };
   }
@@ -389,7 +404,7 @@ export class GamesService implements GamesPublicApi {
     return row ? toPublicSummary(row) : null;
   }
 
-  async markReviewStatus(gameId: string, status: 'pending' | 'completed'): Promise<void> {
+  private async markReviewStatus(gameId: string, status: 'pending' | 'completed'): Promise<void> {
     await this.db
       .update(games)
       .set({ reviewStatus: status })

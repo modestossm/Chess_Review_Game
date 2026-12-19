@@ -9,7 +9,6 @@ const serverModules = [
   'review',
   'realtime',
   'ai',
-  'billing',
   'ranking',
 ];
 
@@ -18,9 +17,12 @@ const serverModuleBoundaryConfigs = serverModules.map((mod) => {
   const restrictedPatterns = siblings.flatMap((other) => [
     `../${other}/*`,
     `../${other}/**`,
+    `**/modules/${other}/*`,
+    `**/modules/${other}/**`,
     `!../${other}/index.js`,
     `!../${other}/index.ts`,
-    `**/modules/${other}/schema*`,
+    `!**/modules/${other}/index.js`,
+    `!**/modules/${other}/index.ts`,
   ]);
   return {
     files: [`apps/server/src/modules/${mod}/**/*.ts`],
@@ -40,6 +42,78 @@ const serverModuleBoundaryConfigs = serverModules.map((mod) => {
     },
   };
 });
+
+const architectureGuardConfigs = [
+  {
+    files: ['apps/server/src/shared/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['../modules/*', '../modules/**', '**/modules/**'],
+              message: 'Server shared infrastructure must not import from domain modules.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['apps/server/src/app.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: [
+                './modules/*/*',
+                './modules/*/**',
+                '!./modules/*/index.js',
+                '!./modules/*/index.ts',
+              ],
+              message: 'Composition root (app.ts) must only import module public index barrels.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['packages/chess-core/src/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['@chess/review-core', '@chess/engine-adapter', '@chess/contracts', '**/apps/**'],
+              message: '@chess/chess-core is a foundational package and cannot depend on higher layers.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['apps/web/src/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['**/apps/server/**'],
+              message: 'Frontend must never import from apps/server; share contracts via @chess/contracts.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+];
 
 export default tseslint.config(
   {
@@ -90,4 +164,5 @@ export default tseslint.config(
     },
   },
   ...serverModuleBoundaryConfigs,
+  ...architectureGuardConfigs,
 );

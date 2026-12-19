@@ -4,7 +4,6 @@ import rateLimit from '@fastify/rate-limit';
 import websocket from '@fastify/websocket';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { createAiModule } from './modules/ai/index.js';
-import { createBillingModule } from './modules/billing/index.js';
 import { createGamesModule } from './modules/games/index.js';
 import { createIdentityModule } from './modules/identity/index.js';
 import { createRankingModule } from './modules/ranking/index.js';
@@ -74,12 +73,14 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   registerErrorHandler(app);
 
-  const eventBus = new EventBus();
+  const eventBus = new EventBus((eventName, err) => {
+    app.log.error({ err, eventName }, 'EventBus listener failed');
+  });
+
   const identityModule = createIdentityModule({
     db,
     config,
     emailSender,
-    eventBus,
   });
   const gamesModule = createGamesModule({ db, eventBus });
   const reviewModule = createReviewModule({
@@ -89,13 +90,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   });
   const rankingModule = createRankingModule({
     db,
-    eventBus,
     identityGateway: identityModule.publicApi,
   });
   const realtimeModule = createRealtimeModule({
     db,
     config,
-    eventBus,
     gamesGateway: gamesModule.publicApi,
     rankingGateway: rankingModule.publicApi,
     verifyUserToken: (token) => identityModule.publicApi.verifyAccessToken(token),
@@ -110,15 +109,15 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     config,
     fetchImpl: options.aiFetch,
   });
-  // Structured stage 5.2 billing placeholder
-  createBillingModule();
 
   app.addHook('onClose', async () => {
     realtimeModule.dispose();
+    gamesModule.dispose();
+    reviewModule.dispose();
   });
 
   const authenticate = createAuthPreHandler((token) =>
-    identityModule.service.verifyAccessToken(token),
+    identityModule.publicApi.verifyAccessToken(token),
   );
 
   app.get('/health', async (_request, reply) => {

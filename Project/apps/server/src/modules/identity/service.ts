@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
-import { hash as argon2Hash, verify as argon2Verify } from '@node-rs/argon2';
-import { and, eq, isNull } from 'drizzle-orm';
-import { SignJWT, jwtVerify } from 'jose';
+import type { PublicUser } from '@chess/contracts';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import type { AuthUser } from '../../shared/auth.js';
 import type { ServerConfig } from '../../shared/config.js';
 import type { ServerDb } from '../../shared/db.js';
@@ -12,22 +11,22 @@ import {
   NotFoundError,
   UnauthorizedError,
 } from '../../shared/errors.js';
-import type { EventBus } from '../../shared/events.js';
+import { sendPasswordResetEmail, sendVerificationEmail } from './authEmails.js';
 import { refreshTokens, users, verificationTokens } from './schema.js';
+import {
+  IdentityTokenService,
+  generateOpaqueToken,
+  hashOpaqueToken,
+  hashPassword,
+  verifyPassword,
+} from './tokenService.js';
 
-export interface PublicUser {
-  id: string;
-  email: string;
-  displayName: string;
-  emailVerifiedAt: string | null;
-  createdAt: string;
-}
+export type { PublicUser };
 
 export interface AuthSessionResult {
   user: PublicUser;
   accessToken: string;
   refreshToken: string;
-  verificationToken?: string;
 }
 
 export interface RegisterInput {
@@ -45,14 +44,6 @@ function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
-function hashOpaqueToken(rawToken: string): string {
-  return crypto.createHash('sha256').update(rawToken).digest('hex');
-}
-
-function generateOpaqueToken(): string {
-  return crypto.randomBytes(32).toString('base64url');
-}
-
 function toPublicUser(row: typeof users.$inferSelect): PublicUser {
   return {
     id: row.id,
@@ -64,51 +55,29 @@ function toPublicUser(row: typeof users.$inferSelect): PublicUser {
 }
 
 export class IdentityService {
-  private readonly jwtKey: Uint8Array;
+  private readonly tokens: IdentityTokenService;
 
   constructor(
     private readonly db: ServerDb,
     private readonly config: ServerConfig,
     private readonly emailSender: EmailSender,
-    private readonly eventBus: EventBus,
   ) {
-    this.jwtKey = new TextEncoder().encode(config.JWT_SECRET);
+    this.tokens = new IdentityTokenService(config);
   }
 
   async verifyAccessToken(token: string): Promise<AuthUser> {
-    const { payload } = await jwtVerify(token, this.jwtKey, {
-      algorithms: ['HS256'],
-    });
-    if (typeof payload.sub !== 'string' || typeof payload.email !== 'string') {
-      throw new UnauthorizedError('Invalid token claims', 'UNAUTHORIZED');
-    }
-    return {
-      id: payload.sub,
-      email: payload.email,
-    };
-  }
-
-  private async signAccessToken(user: { id: string; email: string }): Promise<string> {
-    return new SignJWT({ email: user.email })
-      .setProtectedHeader({ alg: 'HS256' })
-      .setSubject(user.id)
-      .setIssuedAt()
-      .setExpirationTime(`${this.config.JWT_ACCESS_TTL_SECONDS}s`)
-      .sign(this.jwtKey);
+    return this.tokens.verifyAccessToken(token);
   }
 
   private async issueRefreshToken(userId: string, familyId?: string): Promise<string> {
     const rawToken = generateOpaqueToken();
     const tokenHash = hashOpaqueToken(rawToken);
-    const expiresAt = new Date(
-      Date.now() + this.config.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000,
-    );
 
     await this.db.insert(refreshTokens).values({
       userId,
       familyId: familyId ?? crypto.randomUUID(),
       tokenHash,
-      expiresAt,
+      expiresAt: this.tokens.computeRefreshExpiry(),
     });
 
     return rawToken;
@@ -130,13 +99,7 @@ export class IdentityService {
       expiresAt,
     });
 
-    const verifyUrl = `${this.config.APP_ORIGIN.replace(/\/$/, '')}/?verifyEmail=${encodeURIComponent(rawToken)}`;
-    await this.emailSender.send({
-      to: user.email,
-      subject: 'Verify your Chess Review Game account',
-      text: `Hi ${user.displayName},\n\nVerify your email by opening this link:\n${verifyUrl}\n\nThis link expires in 24 hours.`,
-    });
-
+    await sendVerificationEmail(this.emailSender, this.config, user, rawToken);
     return rawToken;
   }
 
@@ -152,12 +115,7 @@ export class IdentityService {
       throw new ConflictError('An account with this email already exists', 'EMAIL_TAKEN');
     }
 
-    // @node-rs/argon2 defaults to Argon2id (Algorithm.Argon2id = 2)
-    const passwordHash = await argon2Hash(input.password, {
-      memoryCost: 19456,
-      timeCost: 2,
-      parallelism: 1,
-    });
+    const passwordHash = await hashPassword(input.password);
 
     const [created] = await this.db
       .insert(users)
@@ -173,12 +131,8 @@ export class IdentityService {
     }
 
     await this.createAndSendVerificationEmail(created);
-    await this.eventBus.emit('user.registered', {
-      userId: created.id,
-      email: created.email,
-    });
 
-    const accessToken = await this.signAccessToken(created);
+    const accessToken = await this.tokens.signAccessToken(created);
     const refreshToken = await this.issueRefreshToken(created.id);
 
     return {
@@ -200,12 +154,12 @@ export class IdentityService {
       throw new UnauthorizedError('Invalid email or password', 'INVALID_CREDENTIALS');
     }
 
-    const valid = await argon2Verify(user.passwordHash, input.password);
+    const valid = await verifyPassword(user.passwordHash, input.password);
     if (!valid) {
       throw new UnauthorizedError('Invalid email or password', 'INVALID_CREDENTIALS');
     }
 
-    const accessToken = await this.signAccessToken(user);
+    const accessToken = await this.tokens.signAccessToken(user);
     const refreshToken = await this.issueRefreshToken(user.id);
 
     return {
@@ -263,7 +217,7 @@ export class IdentityService {
       .set({ revokedAt: new Date() })
       .where(eq(refreshTokens.id, existing.id));
 
-    const accessToken = await this.signAccessToken(user);
+    const accessToken = await this.tokens.signAccessToken(user);
     const nextRefreshToken = await this.issueRefreshToken(user.id, existing.familyId);
 
     return {
@@ -361,13 +315,7 @@ export class IdentityService {
       expiresAt,
     });
 
-    const resetUrl = `${this.config.APP_ORIGIN.replace(/\/$/, '')}/?resetPassword=${encodeURIComponent(rawToken)}`;
-    await this.emailSender.send({
-      to: user.email,
-      subject: 'Reset your Chess Review Game password',
-      text: `Hi ${user.displayName},\n\nReset your password by opening this link:\n${resetUrl}\n\nThis link expires in 1 hour.`,
-    });
-
+    await sendPasswordResetEmail(this.emailSender, this.config, user, rawToken);
     return { ok: true };
   }
 
@@ -388,12 +336,7 @@ export class IdentityService {
       throw new BadRequestError('Invalid or expired password reset token', 'INVALID_TOKEN');
     }
 
-    // @node-rs/argon2 defaults to Argon2id (Algorithm.Argon2id = 2)
-    const passwordHash = await argon2Hash(newPassword, {
-      memoryCost: 19456,
-      timeCost: 2,
-      parallelism: 1,
-    });
+    const passwordHash = await hashPassword(newPassword);
 
     const now = new Date();
     await this.db
@@ -428,18 +371,21 @@ export class IdentityService {
     return toPublicUser(user);
   }
 
+  /**
+   * Batch-fetches display names in a single SQL `IN (...)` query (eliminating N+1 queries).
+   */
   async getDisplayNamesByIds(userIds: string[]): Promise<Map<string, string>> {
     const map = new Map<string, string>();
     const uniqueIds = Array.from(new Set(userIds.filter(Boolean)));
-    for (const id of uniqueIds) {
-      const [row] = await this.db
-        .select({ id: users.id, displayName: users.displayName })
-        .from(users)
-        .where(eq(users.id, id))
-        .limit(1);
-      if (row) {
-        map.set(row.id, row.displayName);
-      }
+    if (uniqueIds.length === 0) {
+      return map;
+    }
+    const rows = await this.db
+      .select({ id: users.id, displayName: users.displayName })
+      .from(users)
+      .where(inArray(users.id, uniqueIds));
+    for (const row of rows) {
+      map.set(row.id, row.displayName);
     }
     return map;
   }

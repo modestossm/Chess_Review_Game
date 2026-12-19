@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { ServerConfig } from '../../shared/config.js';
 import { AppError } from '../../shared/errors.js';
+import { buildRouteRateLimit } from '../../shared/rateLimit.js';
 import {
   ALLOWED_PROXY_PROVIDERS,
   proxyExplainBodySchema,
@@ -14,14 +15,7 @@ export function registerAiRoutes(
   config: ServerConfig,
   options?: { disableRateLimit?: boolean },
 ): void {
-  const proxyRateLimit = options?.disableRateLimit
-    ? undefined
-    : {
-        rateLimit: {
-          max: 30,
-          timeWindow: '1 minute',
-        },
-      };
+  const proxyRateLimit = buildRouteRateLimit(30, '1 minute', options?.disableRateLimit);
 
   app.get('/api/ai/capabilities', async (_request, reply) => {
     const clientId = config.OPENAI_OAUTH_CLIENT_ID ?? null;

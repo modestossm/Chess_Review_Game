@@ -1,6 +1,5 @@
 import type { FastifyInstance, preHandlerHookHandler } from 'fastify';
 import type { ServerDb } from '../../shared/db.js';
-import type { EventBus } from '../../shared/events.js';
 import { registerRankingRoutes } from './routes.js';
 import {
   RankingService,
@@ -9,6 +8,7 @@ import {
   type RankingPublicApi,
   type RatingHistoryEntry,
   type RatingSnapshot,
+  type RecordRankedMatchInput,
 } from './service.js';
 
 export type { RankedCategory } from './elo.js';
@@ -18,6 +18,7 @@ export type {
   RankingPublicApi,
   RatingHistoryEntry,
   RatingSnapshot,
+  RecordRankedMatchInput,
 };
 
 export interface RankingModule {
@@ -27,10 +28,9 @@ export interface RankingModule {
 
 export function createRankingModule(deps: {
   db: ServerDb;
-  eventBus: EventBus;
   identityGateway: IdentityNamesGateway;
 }): RankingModule {
-  const service = new RankingService(deps.db, deps.eventBus, deps.identityGateway);
+  const service = new RankingService(deps.db, deps.identityGateway);
   return {
     publicApi: service,
     registerRoutes(app, authenticate) {
