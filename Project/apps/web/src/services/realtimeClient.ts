@@ -1,149 +1,63 @@
-import type { Color, MoveRecord, PieceType, Square } from '@chess/chess-core';
+import type { PieceType, Square } from '@chess/chess-core';
+import type {
+  GuestSessionDto,
+  LeaderboardEntryDto,
+  MatchSeatInfoDto,
+  MatchStateSnapshotDto,
+  MatchStatus,
+  RankedCategory,
+  RankedTimeControlKey,
+  RatingHistoryEntryDto,
+  ServerWsMessage,
+  TimeControlCategory,
+  TimeControlKey,
+  UserRankingsResponseDto,
+} from '@chess/contracts';
+import { requestJson } from './apiClient';
+import {
+  readJsonStorage,
+  readStorage,
+  removeStorage,
+  writeJsonStorage,
+  writeStorage,
+} from './clientStorage';
 
-export type TimeControlKey = '1+0' | '2+1' | '3+2' | '5+0' | '10+0' | '15+10' | 'unlimited';
-export type TimeControlCategory = 'bullet' | 'blitz' | 'rapid' | 'casual';
-export type MatchStatus = 'waiting' | 'in_progress' | 'aborted' | 'finished' | 'abandoned';
-
-export interface OnlineMatchSeat {
-  key: string;
-  name: string;
-  isGuest: boolean;
-  elo?: number;
-  connected: boolean;
-}
-
-export interface OnlineMatchState {
-  id: string;
-  roomCode: string;
-  kind: 'private' | 'ranked';
-  timeControlKey: TimeControlKey;
-  category: TimeControlCategory;
-  initialTimeMs: number | null;
-  incrementMs: number;
-  status: MatchStatus;
-  result: string;
-  terminationReason: string | null;
-  white: OnlineMatchSeat;
-  black: OnlineMatchSeat | null;
-  startingFen: string;
-  currentFen: string;
-  pgn: string;
-  moves: MoveRecord[];
-  turn: Color;
-  whiteTimeMs: number | null;
-  blackTimeMs: number | null;
-  drawOfferFrom: Color | null;
-  rematchOfferFrom: Color | null;
-  rematchRoomCode: string | null;
-  savedGameId: string | null;
-  ratingChanges: {
-    white?: { before: number; after: number; delta: number };
-    black?: { before: number; after: number; delta: number };
-  } | null;
-  serverNow: number;
-}
-
-export interface GuestSession {
-  guestId: string;
-  displayName: string;
-  token: string;
-}
-
-export interface RatingHistoryItem {
-  id: string;
-  matchId: string;
-  category: string;
-  eloBefore: number;
-  eloAfter: number;
-  delta: number;
-  createdAt: string;
-}
-
-export interface UserRankingsResponse {
-  ratings: Record<
-    'bullet' | 'blitz' | 'rapid',
-    {
-      category: 'bullet' | 'blitz' | 'rapid';
-      elo: number;
-      gamesPlayed: number;
-      wins: number;
-      losses: number;
-      draws: number;
-    }
-  >;
-  history: RatingHistoryItem[];
-}
-
-export interface LeaderboardEntry {
-  userId: string;
-  displayName: string;
-  category: 'bullet' | 'blitz' | 'rapid';
-  elo: number;
-  gamesPlayed: number;
-  wins: number;
-  losses: number;
-  draws: number;
-}
-
-export type ServerWsMessage =
-  | {
-      type: 'connected';
-      participant: { kind: 'user' | 'guest'; id: string; displayName: string };
-    }
-  | { type: 'pong'; serverNow: number }
-  | { type: 'queue:waiting'; timeControlKey: TimeControlKey; elo: number; queueSize?: number }
-  | { type: 'queue:left' }
-  | { type: 'queue:matched'; match: OnlineMatchState }
-  | { type: 'match:state'; match: OnlineMatchState }
-  | { type: 'player:disconnected'; roomCode: string; playerKey: string; graceMs: number }
-  | { type: 'player:reconnected'; roomCode: string; playerKey: string }
-  | { type: 'rematch:created'; roomCode: string; match?: OnlineMatchState }
-  | { type: 'error'; code: string; message: string };
+export type {
+  MatchStatus,
+  ServerWsMessage,
+  TimeControlCategory,
+  TimeControlKey,
+};
+export type OnlineMatchSeat = MatchSeatInfoDto;
+export type OnlineMatchState = MatchStateSnapshotDto;
+export type GuestSession = GuestSessionDto;
+export type RatingHistoryItem = RatingHistoryEntryDto;
+export type UserRankingsResponse = UserRankingsResponseDto;
+export type LeaderboardEntry = LeaderboardEntryDto;
 
 const GUEST_SESSION_KEY = 'chess-review-guest-session';
 const ACTIVE_ONLINE_ROOM_KEY = 'chess-review-active-online-room';
 
 export function saveActiveOnlineRoomCode(roomCode: string | null): void {
-  if (typeof window === 'undefined') return;
-  try {
-    if (!roomCode) {
-      window.sessionStorage.removeItem(ACTIVE_ONLINE_ROOM_KEY);
-    } else {
-      window.sessionStorage.setItem(ACTIVE_ONLINE_ROOM_KEY, roomCode.trim().toUpperCase());
-    }
-  } catch {
-    // Ignore storage quota issues
+  if (!roomCode) {
+    removeStorage(ACTIVE_ONLINE_ROOM_KEY, 'session');
+  } else {
+    writeStorage(ACTIVE_ONLINE_ROOM_KEY, roomCode.trim().toUpperCase(), 'session');
   }
 }
 
 export function loadActiveOnlineRoomCode(): string | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const code = window.sessionStorage.getItem(ACTIVE_ONLINE_ROOM_KEY);
-    return code ? code.trim().toUpperCase() : null;
-  } catch {
-    return null;
-  }
+  const code = readStorage(ACTIVE_ONLINE_ROOM_KEY, 'session');
+  return code ? code.trim().toUpperCase() : null;
 }
 
 export function loadSavedGuestSession(): GuestSession | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = window.localStorage.getItem(GUEST_SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as GuestSession;
-    if (parsed?.token && parsed?.guestId) {
-      return parsed;
-    }
-    return null;
-  } catch {
-    return null;
-  }
+  const parsed = readJsonStorage<GuestSession>(GUEST_SESSION_KEY, 'local');
+  return parsed?.token && parsed?.guestId ? parsed : null;
 }
 
 export function saveGuestSession(session: GuestSession): void {
-  if (typeof window === 'undefined') return;
-  window.localStorage.setItem(GUEST_SESSION_KEY, JSON.stringify(session));
+  writeJsonStorage(GUEST_SESSION_KEY, session, 'local');
 }
 
 export async function ensureGuestSession(displayName?: string): Promise<GuestSession> {
@@ -151,16 +65,14 @@ export async function ensureGuestSession(displayName?: string): Promise<GuestSes
   if (existing) {
     return existing;
   }
-  const response = await fetch('/api/realtime/guest-token', {
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(displayName?.trim() ? { displayName: displayName.trim() } : {}),
-  });
-  if (!response.ok) {
-    throw new Error(`Failed to create guest session (${response.status})`);
-  }
-  const session = (await response.json()) as GuestSession;
+  const session = await requestJson<GuestSession>(
+    '/api/realtime/guest-token',
+    {
+      method: 'POST',
+      body: JSON.stringify(displayName?.trim() ? { displayName: displayName.trim() } : {}),
+    },
+    false,
+  );
   saveGuestSession(session);
   return session;
 }
@@ -169,22 +81,11 @@ export async function createPrivateRoomApi(
   timeControlKey: TimeControlKey,
   guestToken?: string,
 ): Promise<OnlineMatchState> {
-  const response = await fetch('/api/realtime/rooms', {
+  const payload = await requestJson<{ match: OnlineMatchState }>('/api/realtime/rooms', {
     method: 'POST',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(guestToken ? { 'x-guest-token': guestToken } : {}),
-    },
+    headers: guestToken ? { 'x-guest-token': guestToken } : undefined,
     body: JSON.stringify({ timeControlKey }),
   });
-  if (!response.ok) {
-    const errBody = (await response.json().catch(() => null)) as {
-      error?: { message?: string };
-    } | null;
-    throw new Error(errBody?.error?.message ?? `Failed to create room (${response.status})`);
-  }
-  const payload = (await response.json()) as { match: OnlineMatchState };
   return payload.match;
 }
 
@@ -192,86 +93,50 @@ export async function joinPrivateRoomApi(
   roomCode: string,
   guestToken?: string,
 ): Promise<OnlineMatchState> {
-  const response = await fetch(`/api/realtime/rooms/${encodeURIComponent(roomCode)}/join`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(guestToken ? { 'x-guest-token': guestToken } : {}),
+  const payload = await requestJson<{ match: OnlineMatchState }>(
+    `/api/realtime/rooms/${encodeURIComponent(roomCode)}/join`,
+    {
+      method: 'POST',
+      headers: guestToken ? { 'x-guest-token': guestToken } : undefined,
+      body: '{}',
     },
-    body: '{}',
-  });
-  if (!response.ok) {
-    const errBody = (await response.json().catch(() => null)) as {
-      error?: { message?: string };
-    } | null;
-    throw new Error(errBody?.error?.message ?? `Failed to join room (${response.status})`);
-  }
-  const payload = (await response.json()) as { match: OnlineMatchState };
+  );
   return payload.match;
 }
 
 export async function listMyRoomsApi(guestToken?: string): Promise<OnlineMatchState[]> {
-  const response = await fetch('/api/realtime/rooms/mine', {
-    method: 'GET',
-    credentials: 'include',
-    headers: {
-      ...(guestToken ? { 'x-guest-token': guestToken } : {}),
-    },
-  });
-  if (!response.ok) {
+  try {
+    const payload = await requestJson<{ rooms?: OnlineMatchState[] }>('/api/realtime/rooms/mine', {
+      method: 'GET',
+      headers: guestToken ? { 'x-guest-token': guestToken } : undefined,
+    });
+    return payload.rooms ?? [];
+  } catch {
     return [];
   }
-  const payload = (await response.json()) as { rooms?: OnlineMatchState[] };
-  return payload.rooms ?? [];
 }
 
 export async function cancelPrivateRoomApi(
   roomCode: string,
   guestToken?: string,
 ): Promise<void> {
-  const response = await fetch(`/api/realtime/rooms/${encodeURIComponent(roomCode)}`, {
+  await requestJson<{ ok: boolean }>(`/api/realtime/rooms/${encodeURIComponent(roomCode)}`, {
     method: 'DELETE',
-    credentials: 'include',
-    headers: {
-      ...(guestToken ? { 'x-guest-token': guestToken } : {}),
-    },
+    headers: guestToken ? { 'x-guest-token': guestToken } : undefined,
   });
-  if (!response.ok) {
-    const errBody = (await response.json().catch(() => null)) as {
-      error?: { message?: string };
-    } | null;
-    throw new Error(errBody?.error?.message ?? `Failed to close room (${response.status})`);
-  }
 }
 
 export async function getMyRankingsApi(): Promise<UserRankingsResponse> {
-  const response = await fetch('/api/ranking/me', {
-    credentials: 'include',
-  });
-  if (!response.ok) {
-    throw new Error(`Failed to load rankings (${response.status})`);
-  }
-  return (await response.json()) as UserRankingsResponse;
+  return requestJson<UserRankingsResponse>('/api/ranking/me');
 }
 
 export async function getLeaderboardApi(
-  category: 'bullet' | 'blitz' | 'rapid',
+  category: RankedCategory,
   limit = 10,
-): Promise<{ category: 'bullet' | 'blitz' | 'rapid'; entries: LeaderboardEntry[] }> {
-  const response = await fetch(
+): Promise<{ category: RankedCategory; entries: LeaderboardEntry[] }> {
+  return requestJson<{ category: RankedCategory; entries: LeaderboardEntry[] }>(
     `/api/ranking/leaderboard?category=${encodeURIComponent(category)}&limit=${limit}`,
-    {
-      credentials: 'include',
-    },
   );
-  if (!response.ok) {
-    throw new Error(`Failed to load leaderboard (${response.status})`);
-  }
-  return (await response.json()) as {
-    category: 'bullet' | 'blitz' | 'rapid';
-    entries: LeaderboardEntry[];
-  };
 }
 
 export class RealtimeSocket {
@@ -297,7 +162,10 @@ export class RealtimeSocket {
     if (typeof window === 'undefined' || this.closedByClient) {
       return;
     }
-    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+    if (
+      this.ws &&
+      (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)
+    ) {
       return;
     }
 
@@ -365,7 +233,7 @@ export class RealtimeSocket {
       | { type: 'ping' }
       | { type: 'room:join'; roomCode: string }
       | { type: 'room:leave'; roomCode?: string }
-      | { type: 'queue:join'; timeControlKey: Exclude<TimeControlKey, 'unlimited'> }
+      | { type: 'queue:join'; timeControlKey: RankedTimeControlKey }
       | { type: 'queue:leave' }
       | { type: 'move'; roomCode: string; from: Square; to: Square; promotion?: PieceType }
       | { type: 'resign'; roomCode: string }

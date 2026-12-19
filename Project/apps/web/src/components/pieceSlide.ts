@@ -8,7 +8,7 @@ export interface PieceSlideOffset {
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const;
 
-function squareToVisualGrid(square: Square, flipped: boolean): { col: number; row: number } {
+export function squareToVisualGrid(square: Square, flipped: boolean): { col: number; row: number } {
   const fileIndex = FILES.indexOf(square[0] as (typeof FILES)[number]);
   const rankNum = Number(square[1]);
   const baseCol = fileIndex;
@@ -19,13 +19,13 @@ function squareToVisualGrid(square: Square, flipped: boolean): { col: number; ro
   };
 }
 
-interface PlacedPiece {
+export interface PlacedPiece {
   square: Square;
   type: PieceType;
   color: Color;
 }
 
-function getPieceMap(fen: string): Map<Square, PlacedPiece> {
+export function getPieceMap(fen: string): Map<Square, PlacedPiece> {
   const pos = getBoardPosition(fen);
   const map = new Map<Square, PlacedPiece>();
   for (const row of pos.board) {

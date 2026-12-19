@@ -11,10 +11,12 @@ import {
   type ExternalGameSummary,
 } from '@chess/chess-core';
 import { FileUp, Globe, Search, Sparkles } from 'lucide-react';
+import { Banner, Button, Card, PageHeader, SegmentedControl } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
 import { useI18n } from '../i18n/I18nContext';
 import { saveGame, type StoredGame } from '../services/storage';
 import { syncGameCreated } from '../services/syncService';
+import { createLocalGameId } from '../utils/chessDisplay';
 
 interface ImportViewProps {
   onOpenReview: (game: StoredGame) => void;
@@ -22,13 +24,6 @@ interface ImportViewProps {
 }
 
 type ImportTab = 'pgn' | 'lichess' | 'chesscom';
-
-function createId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return `imp-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-}
 
 export function ImportView({ onOpenReview, onPlayFromFen }: ImportViewProps) {
   const { t } = useI18n();
@@ -63,7 +58,7 @@ export function ImportView({ onOpenReview, onPlayFromFen }: ImportViewProps) {
     });
 
     const stored: StoredGame = {
-      id: createId(),
+      id: createLocalGameId(),
       createdAt: new Date().toISOString(),
       mode: 'imported',
       source,
@@ -196,48 +191,32 @@ export function ImportView({ onOpenReview, onPlayFromFen }: ImportViewProps) {
 
   return (
     <div className="h-full min-h-0 max-w-3xl w-full mx-auto flex flex-col gap-3 overflow-hidden">
-      <div className="shrink-0">
-        <h1 className="text-xl sm:text-2xl font-bold">{t.import.title}</h1>
-        <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-400 mt-0.5">
-          {t.import.subtitle}
-        </p>
-      </div>
+      <PageHeader title={t.import.title} subtitle={t.import.subtitle} className="shrink-0" />
 
-      {/* Tabs */}
-      <div className="shrink-0 flex gap-2 border-b border-stone-300 dark:border-stone-800 pb-2">
-        {(
-          [
-            ['pgn', t.import.tabPgn],
-            ['lichess', t.import.tabLichess],
-            ['chesscom', t.import.tabChessCom],
-          ] as const
-        ).map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            onClick={() => {
-              setTab(key);
-              setError(null);
-              setExternalGames([]);
-            }}
-            className={`px-4 py-2 rounded-lg text-sm font-semibold transition cursor-pointer ${
-              tab === key
-                ? 'bg-emerald-600 text-white'
-                : 'hover:bg-stone-200 dark:hover:bg-stone-800 text-stone-700 dark:text-stone-300'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
+      <div className="shrink-0">
+        <SegmentedControl
+          accent="emerald"
+          value={tab}
+          onChange={(next) => {
+            setTab(next);
+            setError(null);
+            setExternalGames([]);
+          }}
+          options={[
+            { value: 'pgn', label: t.import.tabPgn },
+            { value: 'lichess', label: t.import.tabLichess },
+            { value: 'chesscom', label: t.import.tabChessCom },
+          ]}
+        />
       </div>
 
       {tab === 'pgn' && (
-        <div className="flex-1 min-h-0 flex flex-col rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-4 space-y-3 overflow-hidden">
+        <Card className="flex-1 min-h-0 flex flex-col p-4 space-y-3 overflow-hidden">
           <div className="shrink-0 flex flex-wrap items-center justify-between gap-2">
             <label htmlFor="pgn-textarea" className="text-sm font-medium">
               {t.import.pgnLabel}
             </label>
-            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-xs font-medium cursor-pointer">
+            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-line-strong bg-surface-subtle hover:bg-surface-inset text-xs font-medium transition-colors cursor-pointer">
               <FileUp className="w-3.5 h-3.5" />
               {t.import.uploadFile}
               <input
@@ -256,97 +235,97 @@ export function ImportView({ onOpenReview, onPlayFromFen }: ImportViewProps) {
             value={pgnInput}
             onChange={(e) => setPgnInput(e.target.value)}
             placeholder={t.import.pgnPlaceholder}
-            className="flex-1 min-h-0 w-full rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 p-3 font-mono text-sm resize-none focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            className="flex-1 min-h-0 w-full rounded-lg border border-line-strong bg-surface-subtle p-3 font-mono text-sm resize-none"
           />
 
           <div className="shrink-0 flex flex-wrap gap-2">
-            <button
-              type="button"
+            <Button
+              variant="primary"
+              size="md"
               data-testid="import-open-review-btn"
               onClick={handleImportPgnSubmit}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition cursor-pointer"
             >
               <Sparkles className="w-4 h-4" />
               {t.import.openReview}
-            </button>
-            <button
-              type="button"
-              onClick={handlePlayFromFen}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-sm font-medium transition cursor-pointer"
-            >
+            </Button>
+            <Button variant="secondary" size="md" onClick={handlePlayFromFen}>
               {t.import.playFromFen}
-            </button>
+            </Button>
           </div>
-        </div>
+        </Card>
       )}
 
       {tab === 'lichess' && (
-        <div className="rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-5 space-y-4">
-          <p className="text-sm text-stone-600 dark:text-stone-300">{t.import.lichessHint}</p>
-          <div className="flex gap-2">
+        <Card className="p-4 sm:p-5 space-y-3.5">
+          <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-300">
+            {t.import.lichessHint}
+          </p>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleLichessSearch();
+            }}
+            className="flex gap-2"
+          >
             <input
               type="text"
               value={lichessQuery}
               onChange={(e) => setLichessQuery(e.target.value)}
               placeholder={t.import.usernameOrUrl}
-              className="flex-1 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 px-3 py-2 text-sm"
+              className="flex-1 min-w-0 rounded-lg border border-line-strong bg-surface-subtle px-3 py-2 text-sm"
             />
-            <button
-              type="button"
-              disabled={loading}
-              onClick={handleLichessSearch}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
-            >
+            <Button type="submit" variant="primary" size="md" disabled={loading}>
               <Search className="w-4 h-4" />
               {loading ? t.import.searching : t.import.search}
-            </button>
-          </div>
-        </div>
+            </Button>
+          </form>
+        </Card>
       )}
 
       {tab === 'chesscom' && (
-        <div className="rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-5 space-y-4">
-          <p className="text-sm text-stone-600 dark:text-stone-300">{t.import.chessComHint}</p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <input
-              type="text"
-              value={chessComUsername}
-              onChange={(e) => setChessComUsername(e.target.value)}
-              placeholder={t.import.usernameLabel}
-              className="rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 px-3 py-2 text-sm"
-            />
-            <input
-              type="text"
-              value={chessComGameUrl}
-              onChange={(e) => setChessComGameUrl(e.target.value)}
-              placeholder={t.import.optionalGameUrl}
-              className="rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 px-3 py-2 text-sm"
-            />
-          </div>
-          <button
-            type="button"
-            disabled={loading}
-            onClick={handleChessComSearch}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
+        <Card className="p-4 sm:p-5 space-y-3.5">
+          <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-300">
+            {t.import.chessComHint}
+          </p>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleChessComSearch();
+            }}
+            className="space-y-3"
           >
-            <Globe className="w-4 h-4" />
-            {loading ? t.import.searching : t.import.search}
-          </button>
-        </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <input
+                type="text"
+                value={chessComUsername}
+                onChange={(e) => setChessComUsername(e.target.value)}
+                placeholder={t.import.usernameLabel}
+                className="rounded-lg border border-line-strong bg-surface-subtle px-3 py-2 text-sm"
+              />
+              <input
+                type="text"
+                value={chessComGameUrl}
+                onChange={(e) => setChessComGameUrl(e.target.value)}
+                placeholder={t.import.optionalGameUrl}
+                className="rounded-lg border border-line-strong bg-surface-subtle px-3 py-2 text-sm"
+              />
+            </div>
+            <Button type="submit" variant="primary" size="md" disabled={loading}>
+              <Globe className="w-4 h-4" />
+              {loading ? t.import.searching : t.import.search}
+            </Button>
+          </form>
+        </Card>
       )}
 
-      {error && (
-        <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-500 dark:text-red-400">
-          {error}
-        </div>
-      )}
+      {error && <Banner tone="error">{error}</Banner>}
 
       {externalGames.length > 0 && (
         <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-1">
           {externalGames.map((g) => (
-            <div
+            <Card
               key={`${g.source}-${g.id}`}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-3.5"
+              className="flex flex-wrap items-center justify-between gap-3 p-3.5"
             >
               <div className="min-w-0">
                 <p className="text-sm font-semibold truncate">
@@ -354,22 +333,23 @@ export function ImportView({ onOpenReview, onPlayFromFen }: ImportViewProps) {
                   {g.blackElo ? `(${g.blackElo})` : ''}
                 </p>
                 <p className="text-xs text-stone-500 dark:text-stone-400">
-                  {g.date} · {g.speed ?? g.source} · {g.result}
+                  {g.date} · {g.speed ?? g.source} ·{' '}
+                  <span className="font-mono font-semibold">{g.result}</span>
                 </p>
               </div>
-              <button
-                type="button"
+              <Button
+                variant="primary"
+                size="xs"
                 onClick={() =>
                   saveParsedAndReview(g.pgn, g.source, {
                     whiteName: g.white,
                     blackName: g.black,
                   })
                 }
-                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
               >
                 {t.import.openGame}
-              </button>
-            </div>
+              </Button>
+            </Card>
           ))}
         </div>
       )}

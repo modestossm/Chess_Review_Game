@@ -69,12 +69,3 @@ export const CATEGORY_VISUALS: Record<MoveCategory, CategoryVisual> = {
     hex: '#ca3431',
   },
 };
-
-export const PRIMARY_REVIEW_CATEGORIES: readonly MoveCategory[] = [
-  'brilliant',
-  'great',
-  'best',
-  'mistake',
-  'miss',
-  'blunder',
-];

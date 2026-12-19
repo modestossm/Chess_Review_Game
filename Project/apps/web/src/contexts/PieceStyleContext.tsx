@@ -1,4 +1,13 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
+import { readStorage, writeStorage } from '../services/clientStorage';
 
 export type PieceStyle = 'classic' | 'sculpted' | 'modern';
 
@@ -13,10 +22,7 @@ const PIECE_STYLE_ORDER: readonly PieceStyle[] = ['modern', 'classic', 'sculpted
 const PieceStyleContext = createContext<PieceStyleContextValue | null>(null);
 
 function readInitialPieceStyle(): PieceStyle {
-  if (typeof window === 'undefined') {
-    return 'modern';
-  }
-  const saved = window.localStorage.getItem(STORAGE_KEY);
+  const saved = readStorage(STORAGE_KEY);
   if (saved === 'classic' || saved === 'sculpted' || saved === 'modern') {
     return saved;
   }
@@ -27,25 +33,26 @@ export function PieceStyleProvider({ children }: { children: ReactNode }) {
   const [pieceStyle, setPieceStyleState] = useState<PieceStyle>(readInitialPieceStyle);
 
   useEffect(() => {
-    window.localStorage.setItem(STORAGE_KEY, pieceStyle);
+    writeStorage(STORAGE_KEY, pieceStyle);
   }, [pieceStyle]);
 
-  const setPieceStyle = (next: PieceStyle) => {
+  const setPieceStyle = useCallback((next: PieceStyle) => {
     setPieceStyleState(next);
-  };
+  }, []);
 
-  const togglePieceStyle = () => {
+  const togglePieceStyle = useCallback(() => {
     setPieceStyleState((prev) => {
       const idx = PIECE_STYLE_ORDER.indexOf(prev);
       return PIECE_STYLE_ORDER[(idx + 1) % PIECE_STYLE_ORDER.length] ?? 'modern';
     });
-  };
+  }, []);
 
-  return (
-    <PieceStyleContext.Provider value={{ pieceStyle, setPieceStyle, togglePieceStyle }}>
-      {children}
-    </PieceStyleContext.Provider>
+  const value = useMemo(
+    () => ({ pieceStyle, setPieceStyle, togglePieceStyle }),
+    [pieceStyle, setPieceStyle, togglePieceStyle],
   );
+
+  return <PieceStyleContext.Provider value={value}>{children}</PieceStyleContext.Provider>;
 }
 
 // eslint-disable-next-line react-refresh/only-export-components

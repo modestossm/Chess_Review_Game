@@ -1,4 +1,5 @@
 import type { MoveRecord } from '@chess/chess-core';
+import { groupMovePairs } from '../utils/chessDisplay';
 
 interface MoveListProps {
   moves: MoveRecord[];
@@ -17,19 +18,7 @@ export function MoveList({ moves, activePly, onSelectPly, emptyText, className =
     );
   }
 
-  const rows: { moveNumber: number; white?: MoveRecord; black?: MoveRecord }[] = [];
-  for (let i = 0; i < moves.length; i += 1) {
-    const move = moves[i]!;
-    if (move.color === 'w' || rows.length === 0) {
-      rows.push({
-        moveNumber: move.moveNumber,
-        white: move.color === 'w' ? move : undefined,
-        black: move.color === 'b' ? move : undefined,
-      });
-    } else {
-      rows[rows.length - 1]!.black = move;
-    }
-  }
+  const rows = groupMovePairs(moves);
 
   return (
     <div className={`flex-1 min-h-0 overflow-y-auto pr-1 text-xs sm:text-sm font-mono space-y-0.5 ${className}`}>

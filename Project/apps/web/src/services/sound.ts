@@ -1,3 +1,5 @@
+import { readStorage, writeStorage } from './clientStorage';
+
 const SOUND_STORAGE_KEY = 'chess-review-sound-enabled';
 
 class SoundService {
@@ -5,11 +7,7 @@ class SoundService {
   private enabled: boolean;
 
   constructor() {
-    if (typeof window !== 'undefined') {
-      this.enabled = window.localStorage.getItem(SOUND_STORAGE_KEY) !== 'false';
-    } else {
-      this.enabled = true;
-    }
+    this.enabled = readStorage(SOUND_STORAGE_KEY) !== 'false';
   }
 
   public isEnabled(): boolean {
@@ -18,9 +16,7 @@ class SoundService {
 
   public setEnabled(next: boolean): void {
     this.enabled = next;
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem(SOUND_STORAGE_KEY, next ? 'true' : 'false');
-    }
+    writeStorage(SOUND_STORAGE_KEY, next ? 'true' : 'false');
   }
 
   private getContext(): AudioContext | null {

@@ -157,23 +157,6 @@ export async function deleteGame(id: string): Promise<void> {
   await db.delete('games', id);
 }
 
-export async function getCachedAiExplanation(
-  key: string,
-): Promise<CachedAiExplanation | undefined> {
-  const db = await getDb();
-  return db.get('aiCache', key);
-}
-
-export async function saveCachedAiExplanation(entry: CachedAiExplanation): Promise<void> {
-  const db = await getDb();
-  await db.put('aiCache', entry);
-}
-
-export async function clearAiExplanationCache(): Promise<void> {
-  const db = await getDb();
-  await db.clear('aiCache');
-}
-
 export async function getCachedHolisticReport(
   key: string,
 ): Promise<CachedHolisticAiReport | undefined> {

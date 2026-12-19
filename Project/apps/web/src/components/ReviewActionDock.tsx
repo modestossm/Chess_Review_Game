@@ -3,6 +3,7 @@ import type { MoveRecord } from '@chess/chess-core';
 import type { MoveCategory, ReviewedMove } from '@chess/review-core';
 import { ChevronsRight, RotateCcw, Square as StopIcon, Target, X } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
+import { groupMovePairs } from '../utils/chessDisplay';
 import { CategorySymbol } from './CategorySymbol';
 import { CATEGORY_VISUALS } from './categoryVisuals';
 import type { ReviewCategoryFilter } from './ReviewStatsCard';
@@ -27,12 +28,6 @@ interface ReviewActionDockProps {
   onToggleBest: () => void;
   onNext: () => void;
   onNextImportant: () => void;
-}
-
-interface MovePair {
-  moveNumber: number;
-  white?: MoveRecord;
-  black?: MoveRecord;
 }
 
 export function ReviewActionDock({
@@ -69,22 +64,7 @@ export function ReviewActionDock({
     return map;
   }, [reviewedMoves]);
 
-  const pairs = useMemo(() => {
-    const result: MovePair[] = [];
-    for (const move of moves) {
-      const last = result[result.length - 1];
-      if (move.color === 'w' || !last || last.black) {
-        result.push({
-          moveNumber: move.moveNumber,
-          white: move.color === 'w' ? move : undefined,
-          black: move.color === 'b' ? move : undefined,
-        });
-      } else {
-        last.black = move;
-      }
-    }
-    return result;
-  }, [moves]);
+  const pairs = useMemo(() => groupMovePairs(moves), [moves]);
 
   useEffect(() => {
     if (activePly <= 0) {
@@ -116,10 +96,10 @@ export function ReviewActionDock({
         type="button"
         data-testid={`strip-ply-${move.ply}`}
         onClick={() => onSelectPly(move.ply)}
-        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-mono font-semibold whitespace-nowrap shrink-0 transition cursor-pointer ${
+        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-mono font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
           isActive
-            ? 'bg-blue-500 text-white shadow-xs'
-            : 'bg-stone-200/80 dark:bg-[#2a2926] hover:bg-stone-300 dark:hover:bg-[#35332f] text-stone-800 dark:text-stone-100'
+            ? 'bg-emerald-700 dark:bg-emerald-600 text-white'
+            : 'bg-surface-inset/80 hover:bg-surface-inset text-stone-800 dark:text-stone-100'
         }`}
       >
         <span>
@@ -146,7 +126,7 @@ export function ReviewActionDock({
   }, [filteredPlies, moves]);
 
   const baseActionBtn =
-    'min-w-0 rounded-full h-9 sm:h-9 flex items-center justify-center gap-1.5 px-3 sm:px-2.5 text-xs font-semibold leading-none whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer';
+    'min-w-0 rounded-lg h-8 sm:h-9 flex items-center justify-center gap-1.5 px-2.5 text-xs font-medium leading-none whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer';
 
   return (
     <div
@@ -156,13 +136,13 @@ export function ReviewActionDock({
       {/* Horizontal scrollable move-pill strip */}
       <div
         data-testid="review-move-strip"
-        className="w-full rounded-full border border-stone-300 dark:border-[#302e2a] bg-stone-100/90 dark:bg-[#1a1917] px-2 py-0.5 [@media(min-height:780px)]:py-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden flex items-center gap-1"
+        className="w-full rounded-lg border border-line-subtle bg-surface-subtle px-2 py-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden flex items-center gap-1"
       >
         {activeFilter && filteredMoves ? (
           <>
             <span
               data-testid="active-category-filter-chip"
-              className="sticky left-0 z-10 inline-flex items-center gap-1 pl-1.5 pr-1 py-0.5 rounded-full border border-emerald-500/45 bg-stone-100 dark:bg-[#23211d] text-[11px] font-semibold text-stone-800 dark:text-stone-100 whitespace-nowrap shrink-0 shadow-xs"
+              className="sticky left-0 z-10 inline-flex items-center gap-1 pl-1.5 pr-1 py-0.5 rounded-md border border-emerald-600/35 bg-surface-card text-[11px] font-semibold text-stone-800 dark:text-stone-100 whitespace-nowrap shrink-0"
             >
               <span
                 className={`w-3.5 h-3.5 rounded-full inline-flex items-center justify-center text-[8px] font-extrabold text-white leading-none shrink-0 ${CATEGORY_VISUALS[activeFilter.category].bgClass}`}
@@ -215,9 +195,9 @@ export function ReviewActionDock({
         )}
       </div>
 
-      {/* 4-button helper action row (desktop only when showActionButtons is false) */}
+      {/* 4-button helper action row */}
       {showActionButtons && (
-        <div className="grid grid-cols-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1.1fr)] gap-1.5">
+        <div className="grid grid-cols-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.25fr)_minmax(0,1.1fr)] gap-1.5">
           <button
             type="button"
             data-testid="coach-retry-btn"
@@ -225,8 +205,8 @@ export function ReviewActionDock({
             disabled={!canRetry}
             className={`${baseActionBtn} border ${
               inRetryMode
-                ? 'border-amber-500/70 bg-amber-500/20 text-amber-800 dark:text-amber-200'
-                : 'border-stone-300 dark:border-[#383632] bg-white dark:bg-[#262522] text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-[#312f2c]'
+                ? 'border-amber-500/50 bg-amber-500/12 text-amber-800 dark:text-amber-300'
+                : 'border-line-strong bg-surface-card text-stone-800 dark:text-stone-100 hover:bg-surface-inset'
             }`}
           >
             <RotateCcw className="w-3.5 h-3.5 shrink-0" />
@@ -240,8 +220,8 @@ export function ReviewActionDock({
             disabled={!canShowBest}
             className={`${baseActionBtn} border ${
               isSequencePlaying
-                ? 'border-rose-500 bg-rose-500 text-white'
-                : 'border-stone-300 dark:border-[#383632] bg-white dark:bg-[#262522] text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-[#312f2c]'
+                ? 'border-rose-600 bg-rose-600 text-white'
+                : 'border-line-strong bg-surface-card text-stone-800 dark:text-stone-100 hover:bg-surface-inset'
             }`}
           >
             {isSequencePlaying ? (
@@ -262,9 +242,9 @@ export function ReviewActionDock({
             data-testid="review-helper-next-btn"
             onClick={onNext}
             disabled={!inRetryMode && (canNext !== undefined ? !canNext : activePly >= totalPlies)}
-            className={`${baseActionBtn} bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs [@media(min-height:780px)]:text-[13px] shadow-xs`}
+            className={`${baseActionBtn} bg-emerald-700 hover:bg-emerald-600 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white font-semibold`}
           >
-            <span>{t.review.dockNext}</span>
+            <span className="truncate">{t.review.dockNext}</span>
           </button>
 
           <button
@@ -273,9 +253,9 @@ export function ReviewActionDock({
             onClick={onNextImportant}
             disabled={!hasNextImportant}
             title={t.review.nextKeyMoment}
-            className={`${baseActionBtn} border border-amber-500/45 bg-amber-500/15 text-amber-800 dark:text-amber-300 hover:bg-amber-500/25`}
+            className={`${baseActionBtn} border border-line-strong bg-surface-card text-stone-800 dark:text-stone-100 hover:bg-surface-inset`}
           >
-            <ChevronsRight className="w-3.5 h-3.5 shrink-0" />
+            <ChevronsRight className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
             <span className="truncate">{t.review.dockImportant}</span>
           </button>
         </div>

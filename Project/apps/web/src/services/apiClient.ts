@@ -1,72 +1,33 @@
+import type {
+  GameRecordDto,
+  GameStatsDto,
+  PublicUser,
+  SharedReviewResponseDto,
+  StoredReviewRecordDto,
+} from '@chess/contracts';
 import type { BasicGameReview } from '@chess/review-core';
 import type { SharedHolisticAiReport } from './aiCoach';
 
-export interface ApiUser {
-  id: string;
-  email: string;
-  displayName: string;
-  emailVerifiedAt: string | null;
-  createdAt: string;
-}
+export type ApiUser = PublicUser;
 
-export interface ApiGame {
-  id: string;
-  userId: string;
-  clientId: string | null;
-  white: string;
-  black: string;
-  result: '1-0' | '0-1' | '1/2-1/2' | '*';
-  pgn: string;
-  startingFen: string;
-  finalFen: string;
-  mode: string;
-  source: string;
+export type ApiGame = Omit<GameRecordDto, 'opponentUserId' | 'matchId' | 'humanColor'> & {
   humanColor: 'w' | 'b' | null;
-  botElo: number | null;
-  reviewStatus: 'pending' | 'completed';
-  playedAt: string;
-  createdAt: string;
-}
+};
 
-export interface ApiGameStats {
-  totalGames: number;
-  reviewedGames: number;
-  wins: number;
-  losses: number;
-  draws: number;
+export type ApiGameStats = Omit<GameStatsDto, 'byMode'> & {
   byMode: Record<string, number>;
-}
+};
 
-export interface ApiStoredReview {
-  id: string;
-  gameId: string;
-  shareId: string | null;
-  isPublic: boolean;
-  accuracyWhite: number | null;
-  accuracyBlack: number | null;
-  data: BasicGameReview;
+export type ApiStoredReview = Omit<StoredReviewRecordDto, 'sharedAiReport'> & {
   sharedAiReport?: SharedHolisticAiReport | null;
-  createdAt: string;
-  updatedAt: string;
-}
+};
 
-export interface ApiSharedReviewResponse {
-  game: {
-    id: string;
-    white: string;
-    black: string;
-    result: '1-0' | '0-1' | '1/2-1/2' | '*';
-    pgn: string;
-    startingFen: string;
-    finalFen: string;
-    mode: string;
-    source: string;
+export type ApiSharedReviewResponse = Omit<SharedReviewResponseDto, 'game' | 'review'> & {
+  game: Omit<SharedReviewResponseDto['game'], 'humanColor'> & {
     humanColor: 'w' | 'b' | null;
-    botElo: number | null;
-    playedAt: string;
   };
   review: ApiStoredReview;
-}
+};
 
 export interface CreateRemoteGameInput {
   clientId?: string;
@@ -119,14 +80,26 @@ async function tryRefreshSession(): Promise<boolean> {
   return refreshPromise;
 }
 
-async function requestJson<T>(
+export async function requestJson<T>(
   path: string,
   init: RequestInit = {},
   allowRefresh = true,
 ): Promise<T> {
-  const headers = new Headers(init.headers);
-  if (init.body !== undefined && !headers.has('Content-Type')) {
-    headers.set('Content-Type', 'application/json');
+  const headers: Record<string, string> = {};
+  if (init.headers instanceof Headers) {
+    init.headers.forEach((value, key) => {
+      headers[key] = value;
+    });
+  } else if (Array.isArray(init.headers)) {
+    for (const [key, value] of init.headers) {
+      headers[key] = value;
+    }
+  } else if (init.headers) {
+    Object.assign(headers, init.headers);
+  }
+  const hasContentType = Object.keys(headers).some((k) => k.toLowerCase() === 'content-type');
+  if (init.body !== undefined && !hasContentType) {
+    headers['Content-Type'] = 'application/json';
   }
 
   const response = await fetch(path, {

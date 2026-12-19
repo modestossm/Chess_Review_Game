@@ -1,24 +1,30 @@
-import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
 import {
-  DEFAULT_PLAYER_PROFILE,
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
+import {
   encodeAvatarImageFile,
   loadPlayerAvatar,
   loadPlayerProfile,
+  normalizePlayerProfile,
   savePlayerAvatar,
   savePlayerProfile,
   type PlayerProfile,
 } from '../services/playerAvatar';
 
-interface PlayerAvatarContextValue {
+interface PlayerProfileContextValue {
   playerAvatarUrl: string | null;
   setPlayerAvatarFromFile: (file: File) => Promise<void>;
   clearPlayerAvatar: () => void;
   profile: PlayerProfile;
   updateProfile: (patch: Partial<PlayerProfile>) => void;
-  resetProfile: () => void;
 }
 
-const PlayerAvatarContext = createContext<PlayerAvatarContextValue | undefined>(undefined);
+const PlayerProfileContext = createContext<PlayerProfileContextValue | undefined>(undefined);
 
 export function PlayerAvatarProvider({ children }: { children: ReactNode }) {
   const [playerAvatarUrl, setPlayerAvatarUrl] = useState<string | null>(() => loadPlayerAvatar());
@@ -37,47 +43,31 @@ export function PlayerAvatarProvider({ children }: { children: ReactNode }) {
 
   const updateProfile = useCallback((patch: Partial<PlayerProfile>) => {
     setProfile((prev) => {
-      const next: PlayerProfile = {
-        displayName: (patch.displayName ?? prev.displayName).trim().slice(0, 60),
-        bio: (patch.bio ?? prev.bio).trim().slice(0, 160),
-        country: (patch.country ?? prev.country).trim().slice(0, 40),
-        favoriteOpening: (patch.favoriteOpening ?? prev.favoriteOpening).trim().slice(0, 80),
-      };
+      const next = normalizePlayerProfile({ ...prev, ...patch });
       savePlayerProfile(next);
       return next;
     });
   }, []);
 
-  const resetProfile = useCallback(() => {
-    const fresh = { ...DEFAULT_PLAYER_PROFILE };
-    savePlayerProfile(fresh);
-    setProfile(fresh);
-  }, []);
-
-  return (
-    <PlayerAvatarContext.Provider
-      value={{
-        playerAvatarUrl,
-        setPlayerAvatarFromFile,
-        clearPlayerAvatar,
-        profile,
-        updateProfile,
-        resetProfile,
-      }}
-    >
-      {children}
-    </PlayerAvatarContext.Provider>
+  const value = useMemo<PlayerProfileContextValue>(
+    () => ({
+      playerAvatarUrl,
+      setPlayerAvatarFromFile,
+      clearPlayerAvatar,
+      profile,
+      updateProfile,
+    }),
+    [playerAvatarUrl, setPlayerAvatarFromFile, clearPlayerAvatar, profile, updateProfile],
   );
+
+  return <PlayerProfileContext.Provider value={value}>{children}</PlayerProfileContext.Provider>;
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
-export function usePlayerAvatar(): PlayerAvatarContextValue {
-  const ctx = useContext(PlayerAvatarContext);
+export function usePlayerProfile(): PlayerProfileContextValue {
+  const ctx = useContext(PlayerProfileContext);
   if (!ctx) {
-    throw new Error('usePlayerAvatar must be used within PlayerAvatarProvider');
+    throw new Error('usePlayerProfile must be used within PlayerAvatarProvider');
   }
   return ctx;
 }
-
-// eslint-disable-next-line react-refresh/only-export-components
-export const usePlayerProfile = usePlayerAvatar;

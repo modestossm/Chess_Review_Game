@@ -20,7 +20,11 @@ import type { MoveCategory } from '@chess/review-core';
 import { CategorySymbol } from './CategorySymbol';
 import { CATEGORY_VISUALS } from './categoryVisuals';
 import { ChessPieceSvg } from './ChessPieces';
-import { computePieceSlides, type PieceSlideOffset } from './pieceSlide';
+import {
+  computePieceSlides,
+  squareToVisualGrid,
+  type PieceSlideOffset,
+} from './pieceSlide';
 
 export interface BoardArrow {
   from: Square;
@@ -47,20 +51,29 @@ interface ChessBoardProps {
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const;
 const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'] as const;
 
-function squareToGridCoords(square: Square, flipped: boolean): { col: number; row: number } {
-  const fileIndex = FILES.indexOf(square[0] as (typeof FILES)[number]);
-  const rankNum = Number(square[1]);
-  const baseCol = fileIndex;
-  const baseRow = 8 - rankNum;
-  return {
-    col: flipped ? 7 - baseCol : baseCol,
-    row: flipped ? 7 - baseRow : baseRow,
-  };
-}
-
-function arrowGeometry(from: Square, to: Square, flipped: boolean) {
-  const start = squareToGridCoords(from, flipped);
-  const end = squareToGridCoords(to, flipped);
+function BoardArrowSvg({
+  from,
+  to,
+  flipped,
+  color,
+  strokeWidth,
+  headWidth,
+  headLength,
+  opacity,
+  testId,
+}: {
+  from: Square;
+  to: Square;
+  flipped: boolean;
+  color: string;
+  strokeWidth: number;
+  headWidth: number;
+  headLength: number;
+  opacity: number;
+  testId?: string;
+}) {
+  const start = squareToVisualGrid(from, flipped);
+  const end = squareToVisualGrid(to, flipped);
   const x1 = start.col * 100 + 50;
   const y1 = start.row * 100 + 50;
   const x2 = end.col * 100 + 50;
@@ -70,18 +83,32 @@ function arrowGeometry(from: Square, to: Square, flipped: boolean) {
   const len = Math.hypot(dx, dy) || 1;
   const ux = dx / len;
   const uy = dy / len;
-  const shortenEnd = 22;
-  const shortenStart = 12;
-  return {
-    x1: x1 + ux * shortenStart,
-    y1: y1 + uy * shortenStart,
-    x2: x2 - ux * shortenEnd,
-    y2: y2 - uy * shortenEnd,
-    tipX: x2 - ux * 6,
-    tipY: y2 - uy * 6,
-    ux,
-    uy,
-  };
+  const sx = x1 + ux * 12;
+  const sy = y1 + uy * 12;
+  const tipX = x2 - ux * 6;
+  const tipY = y2 - uy * 6;
+  const baseX = tipX - ux * headLength;
+  const baseY = tipY - uy * headLength;
+  const perpX = -uy * headWidth;
+  const perpY = ux * headWidth;
+
+  return (
+    <g data-testid={testId} opacity={opacity}>
+      <line
+        x1={sx}
+        y1={sy}
+        x2={baseX}
+        y2={baseY}
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+      />
+      <polygon
+        points={`${tipX},${tipY} ${baseX + perpX},${baseY + perpY} ${baseX - perpX},${baseY - perpY}`}
+        fill={color}
+      />
+    </g>
+  );
 }
 
 export function ChessBoard({
@@ -102,6 +129,29 @@ export function ChessBoard({
 }: ChessBoardProps) {
   const boardRef = useRef<HTMLDivElement | null>(null);
   const position = useMemo(() => getBoardPosition(fen), [fen]);
+  const isCheckmate = position.gameOver.isOver && position.gameOver.reason === 'checkmate';
+  const isDraw = position.gameOver.isOver && position.gameOver.winner === null;
+
+  const { pieceMap, winnerKingSquare } = useMemo(() => {
+    const map = new Map<Square, { type: PieceType; color: Color }>();
+    let foundWinnerKing: Square | null = null;
+    for (const row of position.board) {
+      for (const cell of row) {
+        if (cell) {
+          map.set(cell.square, { type: cell.type, color: cell.color });
+          if (
+            isCheckmate &&
+            cell.type === 'k' &&
+            position.gameOver.winner &&
+            cell.color === position.gameOver.winner
+          ) {
+            foundWinnerKing = cell.square;
+          }
+        }
+      }
+    }
+    return { pieceMap: map, winnerKingSquare: foundWinnerKing };
+  }, [isCheckmate, position.board, position.gameOver.winner]);
 
   const [selectedSquare, setSelectedSquare] = useState<Square | null>(null);
   const [pendingPromotion, setPendingPromotion] = useState<{ from: Square; to: Square } | null>(null);
@@ -154,12 +204,11 @@ export function ChessBoard({
       return;
     }
 
-    const cells = position.board.flat();
     setSelectedSquare((prev) => {
       if (!prev) {
         return null;
       }
-      const current = cells.find((cell) => cell?.square === prev);
+      const current = pieceMap.get(prev);
       if (!current) {
         return null;
       }
@@ -173,7 +222,7 @@ export function ChessBoard({
       if (!prev) {
         return null;
       }
-      const current = cells.find((cell) => cell?.square === prev.from);
+      const current = pieceMap.get(prev.from);
       if (!current || current.type !== prev.piece || current.color !== prev.color) {
         return null;
       }
@@ -182,20 +231,18 @@ export function ChessBoard({
       }
       return current.color === allowedColor ? prev : null;
     });
-  }, [allowedColor, fen, interactive, position.board, position.gameOver.isOver, position.turn]);
+  }, [allowedColor, fen, interactive, pieceMap, position.gameOver.isOver, position.turn]);
 
   const legalTargets = useMemo(() => {
     if (!selectedSquare) {
       return [];
     }
-    const pieceAtSelected = position.board
-      .flat()
-      .find((cell) => cell?.square === selectedSquare);
+    const pieceAtSelected = pieceMap.get(selectedSquare);
     if (!pieceAtSelected || pieceAtSelected.color !== position.turn) {
       return [];
     }
     return getLegalMovesForSquare(fen, selectedSquare);
-  }, [fen, position.board, position.turn, selectedSquare]);
+  }, [fen, pieceMap, position.turn, selectedSquare]);
 
   const legalTargetSet = useMemo(() => new Set(legalTargets.map((m) => m.to)), [legalTargets]);
 
@@ -244,7 +291,7 @@ export function ChessBoard({
       if (from === to) {
         return false;
       }
-      const movingPiece = position.board.flat().find((p) => p?.square === from);
+      const movingPiece = pieceMap.get(from);
       if (!movingPiece) {
         return false;
       }
@@ -277,7 +324,7 @@ export function ChessBoard({
       setSelectedSquare(null);
       return result !== false;
     },
-    [allowedColor, canPremove, fen, onMove, onPremoveChange, position.board, position.turn],
+    [allowedColor, canPremove, fen, onMove, onPremoveChange, pieceMap, position.turn],
   );
 
   const handlePointerDown = (square: Square, e: ReactPointerEvent<HTMLDivElement>) => {
@@ -306,11 +353,11 @@ export function ChessBoard({
       return;
     }
 
-    const piece = position.board.flat().find((p) => p?.square === square) ?? null;
+    const piece = pieceMap.get(square) ?? null;
 
     // If a square was already selected and user clicks a target square, try moving
     if (selectedSquare && selectedSquare !== square) {
-      const selectedPiece = position.board.flat().find((p) => p?.square === selectedSquare);
+      const selectedPiece = pieceMap.get(selectedSquare);
       const canTarget =
         legalTargetSet.has(square) ||
         (canPremove &&
@@ -408,36 +455,12 @@ export function ChessBoard({
   const displayRows = flipped ? [...RANKS].reverse() : RANKS;
   const displayCols = flipped ? [...FILES].reverse() : FILES;
 
-  const isCheckmate = position.gameOver.isOver && position.gameOver.reason === 'checkmate';
-  const isDraw = position.gameOver.isOver && position.gameOver.winner === null;
-
-  const { pieceMap, winnerKingSquare } = useMemo(() => {
-    const map = new Map<Square, { type: PieceType; color: Color }>();
-    let foundWinnerKing: Square | null = null;
-    for (const row of position.board) {
-      for (const cell of row) {
-        if (cell) {
-          map.set(cell.square, { type: cell.type, color: cell.color });
-          if (
-            isCheckmate &&
-            cell.type === 'k' &&
-            position.gameOver.winner &&
-            cell.color === position.gameOver.winner
-          ) {
-            foundWinnerKing = cell.square;
-          }
-        }
-      }
-    }
-    return { pieceMap: map, winnerKingSquare: foundWinnerKing };
-  }, [isCheckmate, position.board, position.gameOver.winner]);
-
   return (
     <div className="relative w-full mx-auto select-none">
       <div
         ref={boardRef}
         onContextMenu={(e) => e.preventDefault()}
-        className="relative aspect-square w-full grid grid-cols-8 grid-rows-8 rounded-[2px] overflow-hidden shadow-xl border border-stone-700/60 dark:border-stone-700"
+        className="relative aspect-square w-full grid grid-cols-8 grid-rows-8 rounded-none sm:rounded-[2px] overflow-hidden shadow-none sm:shadow-xl border-y sm:border border-stone-700/60 dark:border-stone-700"
         style={{ touchAction: 'none' }}
       >
         {displayRows.map((rank, rowIdx) =>
@@ -653,92 +676,57 @@ export function ChessBoard({
           }),
         )}
 
-        {/* SVG Arrows overlay (best move green + manual right-click amber) */}
+        {/* SVG Arrows overlay (best move green + hint sky + manual right-click amber) */}
         <svg
           viewBox="0 0 800 800"
           className="absolute inset-0 w-full h-full pointer-events-none z-30"
         >
-          {hintArrow && (() => {
-            const g = arrowGeometry(hintArrow.from, hintArrow.to, flipped);
-            const perpX = -g.uy * 15;
-            const perpY = g.ux * 15;
-            const baseArrowX = g.tipX - g.ux * 24;
-            const baseArrowY = g.tipY - g.uy * 24;
-            return (
-              <g key="hint-arrow" data-testid="hint-arrow" opacity="0.82">
-                <line
-                  x1={g.x1}
-                  y1={g.y1}
-                  x2={baseArrowX}
-                  y2={baseArrowY}
-                  stroke="#6366f1"
-                  strokeWidth="14"
-                  strokeLinecap="round"
-                />
-                <polygon
-                  points={`${g.tipX},${g.tipY} ${baseArrowX + perpX},${baseArrowY + perpY} ${baseArrowX - perpX},${baseArrowY - perpY}`}
-                  fill="#6366f1"
-                />
-              </g>
-            );
-          })()}
-
-          {bestMoveArrow && (() => {
-            const g = arrowGeometry(bestMoveArrow.from, bestMoveArrow.to, flipped);
-            const perpX = -g.uy * 16;
-            const perpY = g.ux * 16;
-            const baseArrowX = g.tipX - g.ux * 26;
-            const baseArrowY = g.tipY - g.uy * 26;
-            return (
-              <g key="best-move-arrow" data-testid="best-move-arrow" opacity="0.88">
-                <line
-                  x1={g.x1}
-                  y1={g.y1}
-                  x2={baseArrowX}
-                  y2={baseArrowY}
-                  stroke="#16a34a"
-                  strokeWidth="15"
-                  strokeLinecap="round"
-                />
-                <polygon
-                  points={`${g.tipX},${g.tipY} ${baseArrowX + perpX},${baseArrowY + perpY} ${baseArrowX - perpX},${baseArrowY - perpY}`}
-                  fill="#16a34a"
-                />
-              </g>
-            );
-          })()}
-
-          {manualArrows.map((arrow) => {
-            const g = arrowGeometry(arrow.from, arrow.to, flipped);
-            const perpX = -g.uy * 15;
-            const perpY = g.ux * 15;
-            const baseArrowX = g.tipX - g.ux * 24;
-            const baseArrowY = g.tipY - g.uy * 24;
-            return (
-              <g key={`${arrow.from}-${arrow.to}`} opacity="0.82">
-                <line
-                  x1={g.x1}
-                  y1={g.y1}
-                  x2={baseArrowX}
-                  y2={baseArrowY}
-                  stroke="#f59e0b"
-                  strokeWidth="13"
-                  strokeLinecap="round"
-                />
-                <polygon
-                  points={`${g.tipX},${g.tipY} ${baseArrowX + perpX},${baseArrowY + perpY} ${baseArrowX - perpX},${baseArrowY - perpY}`}
-                  fill="#f59e0b"
-                />
-              </g>
-            );
-          })}
+          {hintArrow && (
+            <BoardArrowSvg
+              from={hintArrow.from}
+              to={hintArrow.to}
+              flipped={flipped}
+              color="#0ea5e9"
+              strokeWidth={14}
+              headWidth={15}
+              headLength={24}
+              opacity={0.82}
+              testId="hint-arrow"
+            />
+          )}
+          {bestMoveArrow && (
+            <BoardArrowSvg
+              from={bestMoveArrow.from}
+              to={bestMoveArrow.to}
+              flipped={flipped}
+              color="#16a34a"
+              strokeWidth={15}
+              headWidth={16}
+              headLength={26}
+              opacity={0.88}
+              testId="best-move-arrow"
+            />
+          )}
+          {manualArrows.map((arrow) => (
+            <BoardArrowSvg
+              key={`${arrow.from}-${arrow.to}`}
+              from={arrow.from}
+              to={arrow.to}
+              flipped={flipped}
+              color="#f59e0b"
+              strokeWidth={13}
+              headWidth={15}
+              headLength={24}
+              opacity={0.82}
+            />
+          ))}
         </svg>
 
         {/* Promotion modal */}
         {pendingPromotion && (
           <div className="absolute inset-0 z-40 bg-black/55 flex items-center justify-center p-4">
-            <div className="bg-stone-900 text-stone-100 rounded-xl p-4 shadow-2xl border border-stone-700 text-center">
-              <p className="text-sm font-medium mb-3">{promotionPromptLabel}</p>
+            <div className="bg-surface-card text-stone-900 dark:text-stone-100 rounded-xl p-4 shadow-2xl border border-line-strong text-center">
+              <p className="text-sm font-semibold mb-3">{promotionPromptLabel}</p>
               <div className="flex gap-2">
                 {(['q', 'r', 'b', 'n'] as const).map((promo) => (
                   <button
@@ -753,7 +741,7 @@ export function ChessBoard({
                       });
                       setPendingPromotion(null);
                     }}
-                    className="w-14 h-14 p-1.5 rounded-lg bg-stone-800 hover:bg-emerald-600/30 border border-stone-600 transition cursor-pointer"
+                    className="w-14 h-14 p-1.5 rounded-lg bg-surface-subtle hover:bg-emerald-500/15 border border-line-strong transition cursor-pointer"
                   >
                     <ChessPieceSvg type={promo} color={position.turn} />
                   </button>

@@ -1,3 +1,11 @@
+import {
+  readJsonStorage,
+  readStorage,
+  removeStorage,
+  writeJsonStorage,
+  writeStorage,
+} from './clientStorage';
+
 const PLAYER_AVATAR_STORAGE_KEY = 'chess-review-player-avatar';
 const PLAYER_PROFILE_STORAGE_KEY = 'chess-review-player-profile';
 const AVATAR_SIZE_PX = 160;
@@ -16,57 +24,31 @@ export const DEFAULT_PLAYER_PROFILE: PlayerProfile = {
   favoriteOpening: '',
 };
 
+export function normalizePlayerProfile(raw: Partial<PlayerProfile> | null | undefined): PlayerProfile {
+  if (!raw) {
+    return { ...DEFAULT_PLAYER_PROFILE };
+  }
+  return {
+    displayName: typeof raw.displayName === 'string' ? raw.displayName.trim().slice(0, 60) : '',
+    bio: typeof raw.bio === 'string' ? raw.bio.trim().slice(0, 160) : '',
+    country: typeof raw.country === 'string' ? raw.country.trim().slice(0, 40) : '',
+    favoriteOpening:
+      typeof raw.favoriteOpening === 'string' ? raw.favoriteOpening.trim().slice(0, 80) : '',
+  };
+}
+
 export function loadPlayerProfile(): PlayerProfile {
-  if (typeof window === 'undefined') {
-    return { ...DEFAULT_PLAYER_PROFILE };
-  }
-  try {
-    const raw = window.localStorage.getItem(PLAYER_PROFILE_STORAGE_KEY);
-    if (!raw) {
-      return { ...DEFAULT_PLAYER_PROFILE };
-    }
-    const parsed = JSON.parse(raw) as Partial<PlayerProfile>;
-    return {
-      displayName: typeof parsed.displayName === 'string' ? parsed.displayName.slice(0, 60) : '',
-      bio: typeof parsed.bio === 'string' ? parsed.bio.slice(0, 160) : '',
-      country: typeof parsed.country === 'string' ? parsed.country.slice(0, 40) : '',
-      favoriteOpening:
-        typeof parsed.favoriteOpening === 'string' ? parsed.favoriteOpening.slice(0, 80) : '',
-    };
-  } catch {
-    return { ...DEFAULT_PLAYER_PROFILE };
-  }
+  return normalizePlayerProfile(readJsonStorage<Partial<PlayerProfile>>(PLAYER_PROFILE_STORAGE_KEY));
 }
 
 export function savePlayerProfile(profile: PlayerProfile): void {
-  if (typeof window === 'undefined') {
-    return;
-  }
-  try {
-    const sanitized: PlayerProfile = {
-      displayName: profile.displayName.trim().slice(0, 60),
-      bio: profile.bio.trim().slice(0, 160),
-      country: profile.country.trim().slice(0, 40),
-      favoriteOpening: profile.favoriteOpening.trim().slice(0, 80),
-    };
-    window.localStorage.setItem(PLAYER_PROFILE_STORAGE_KEY, JSON.stringify(sanitized));
-  } catch {
-    // Ignore storage quota or private browsing errors cleanly
-  }
+  writeJsonStorage(PLAYER_PROFILE_STORAGE_KEY, normalizePlayerProfile(profile));
 }
 
 export const DEFAULT_BOT_AVATAR_URL = '/avatars/bot-default.png';
 
-/**
- * Per-Elo bot portrait registry.
- * Future iterations will populate distinct robot portraits across rating tiers
- * (goofy/friendly bots at low Elo up to menacing grandmaster bots at high Elo).
- */
 export const BOT_AVATAR_BY_ELO: Partial<Record<number, string>> = {};
 
-/**
- * Returns the portrait URL for a bot of the given Elo, falling back to the generic robot avatar.
- */
 export function getBotAvatarUrl(elo?: number): string {
   if (elo !== undefined) {
     const specific = BOT_AVATAR_BY_ELO[elo];
@@ -78,29 +60,15 @@ export function getBotAvatarUrl(elo?: number): string {
 }
 
 export function loadPlayerAvatar(): string | null {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  try {
-    const raw = window.localStorage.getItem(PLAYER_AVATAR_STORAGE_KEY);
-    return raw && raw.startsWith('data:image/') ? raw : null;
-  } catch {
-    return null;
-  }
+  const raw = readStorage(PLAYER_AVATAR_STORAGE_KEY);
+  return raw && raw.startsWith('data:image/') ? raw : null;
 }
 
 export function savePlayerAvatar(dataUrl: string | null): void {
-  if (typeof window === 'undefined') {
-    return;
-  }
-  try {
-    if (!dataUrl) {
-      window.localStorage.removeItem(PLAYER_AVATAR_STORAGE_KEY);
-    } else {
-      window.localStorage.setItem(PLAYER_AVATAR_STORAGE_KEY, dataUrl);
-    }
-  } catch {
-    // Ignore storage quota or private browsing errors cleanly
+  if (!dataUrl) {
+    removeStorage(PLAYER_AVATAR_STORAGE_KEY);
+  } else {
+    writeStorage(PLAYER_AVATAR_STORAGE_KEY, dataUrl);
   }
 }
 
@@ -119,9 +87,6 @@ function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
-/**
- * Reads an uploaded image file and center-crops/scales it to a compact square data URL.
- */
 export async function encodeAvatarImageFile(file: File): Promise<string> {
   const rawDataUrl = await readFileAsDataUrl(file);
   if (typeof document === 'undefined' || typeof Image === 'undefined') {
