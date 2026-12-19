@@ -19,7 +19,14 @@ export type TacticalFact =
   | 'only_move'
   | 'castling'
   | 'promotion'
-  | 'check';
+  | 'check'
+  | 'back_rank_threat'
+  | 'passed_pawn_push'
+  | 'open_file_control'
+  | 'endgame_simplification'
+  | 'king_safety_risk'
+  | 'pin_or_skewer'
+  | 'discovered_attack';
 
 const PIECE_VALUES: Record<PieceType, number> = {
   p: 1,
@@ -145,6 +152,207 @@ function checkHangsPiece(
   }
 }
 
+function detectExtendedFacts(
+  move: Pick<MoveRecord, 'color' | 'san' | 'flags' | 'promotion' | 'captured' | 'fenAfter' | 'to'>,
+  params: ExtractTacticalFactsParams,
+  isNegative: boolean,
+): TacticalFact[] {
+  const extra: TacticalFact[] = [];
+  const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+  try {
+    const chessAfter = new Chess(move.fenAfter);
+    const board = chessAfter.board();
+    const movedPiece = chessAfter.get(move.to);
+    const toFileIdx = files.indexOf(move.to[0] ?? '');
+    const toRankNum = Number(move.to[1] ?? '0');
+
+    // Open file control: rook placed on a file with zero pawns
+    if (movedPiece?.type === 'r' && toFileIdx >= 0 && !isNegative) {
+      const hasAnyPawnOnFile = board.some((row) => row[toFileIdx]?.type === 'p');
+      if (!hasAnyPawnOnFile) {
+        extra.push('open_file_control');
+      }
+    }
+
+    // Passed pawn push: pawn advanced without enemy pawns on same or adjacent files ahead
+    if (movedPiece?.type === 'p' && toFileIdx >= 0 && toRankNum >= 3 && toRankNum <= 6 && !isNegative) {
+      const enemyColor: Color = move.color === 'w' ? 'b' : 'w';
+      let blocked = false;
+      for (let rIdx = 0; rIdx < 8; rIdx += 1) {
+        const rankNum = 8 - rIdx;
+        const isAhead = move.color === 'w' ? rankNum > toRankNum : rankNum < toRankNum;
+        if (!isAhead) continue;
+        for (let fIdx = Math.max(0, toFileIdx - 1); fIdx <= Math.min(7, toFileIdx + 1); fIdx += 1) {
+          const cell = board[rIdx]?.[fIdx];
+          if (cell?.type === 'p' && cell.color === enemyColor) {
+            blocked = true;
+            break;
+          }
+        }
+        if (blocked) break;
+      }
+      if (!blocked && ((move.color === 'w' && toRankNum >= 5) || (move.color === 'b' && toRankNum <= 4))) {
+        extra.push('passed_pawn_push');
+      }
+    }
+
+    // Endgame simplification: trading queens or rooks when already ahead
+    if (
+      !isNegative &&
+      params.winBefore >= 60 &&
+      (move.captured === 'q' || move.captured === 'r') &&
+      movedPiece?.type === move.captured
+    ) {
+      extra.push('endgame_simplification');
+    }
+
+    // King safety risk: pawn push in front of a castled king causing evaluation drop
+    if (
+      isNegative &&
+      (move.san[0] === 'f' || move.san[0] === 'g' || move.san[0] === 'h') &&
+      !move.captured &&
+      params.evalBefore.type === 'cp'
+    ) {
+      const backRankIdx = move.color === 'w' ? 7 : 0;
+      const kingOnKingside =
+        board[backRankIdx]?.[6]?.type === 'k' && board[backRankIdx]?.[6]?.color === move.color;
+      if (kingOnKingside) {
+        extra.push('king_safety_risk');
+      }
+    }
+
+    // Back-rank threat: king stuck on back rank behind friendly pawns while mate or big drop happens
+    if (isNegative) {
+      const backRankIdx = move.color === 'w' ? 7 : 0;
+      const pawnRankIdx = move.color === 'w' ? 6 : 1;
+      const oppColor: Color = move.color === 'w' ? 'b' : 'w';
+      let kingFile = -1;
+      for (let f = 0; f < 8; f += 1) {
+        const cell = board[backRankIdx]?.[f];
+        if (cell?.type === 'k' && cell.color === move.color) {
+          kingFile = f;
+          break;
+        }
+      }
+      if (kingFile >= 5) {
+        const shieldCount = [5, 6, 7].filter(
+          (f) => board[pawnRankIdx]?.[f]?.type === 'p' && board[pawnRankIdx]?.[f]?.color === move.color,
+        ).length;
+        const oppHasHeavyPiece = board.some((row) =>
+          row.some((c) => c && c.color === oppColor && (c.type === 'r' || c.type === 'q')),
+        );
+        if (shieldCount >= 3 && oppHasHeavyPiece && (params.evalAfter.type === 'mate' || params.winBefore >= 40)) {
+          const reply = params.afterBestReplyUci;
+          const replyRank = reply && reply.length >= 4 ? reply[3] : '';
+          if (replyRank === (move.color === 'w' ? '1' : '8')) {
+            extra.push('back_rank_threat');
+          }
+        }
+      }
+    }
+
+    // Pin or skewer hint: sliding piece check or capture/attack along a line with valuable piece behind
+    if (!isNegative && (movedPiece?.type === 'b' || movedPiece?.type === 'r' || movedPiece?.type === 'q')) {
+      const oppColor: Color = move.color === 'w' ? 'b' : 'w';
+      const dirs: Array<[number, number]> = [];
+      if (movedPiece.type === 'r' || movedPiece.type === 'q') {
+        dirs.push([1, 0], [-1, 0], [0, 1], [0, -1]);
+      }
+      if (movedPiece.type === 'b' || movedPiece.type === 'q') {
+        dirs.push([1, 1], [1, -1], [-1, 1], [-1, -1]);
+      }
+      const startRow = 8 - toRankNum;
+      for (const [dr, df] of dirs) {
+        let firstOpp: { type: PieceType; val: number } | null = null;
+        let secondOpp: { type: PieceType; val: number } | null = null;
+        for (let step = 1; step < 8; step += 1) {
+          const r = startRow + dr * step;
+          const f = toFileIdx + df * step;
+          if (r < 0 || r > 7 || f < 0 || f > 7) break;
+          const cell = board[r]?.[f];
+          if (!cell) continue;
+          if (cell.color !== oppColor) break;
+          const val = cell.type === 'k' ? 100 : PIECE_VALUES[cell.type];
+          if (!firstOpp) {
+            firstOpp = { type: cell.type, val };
+          } else {
+            secondOpp = { type: cell.type, val };
+            break;
+          }
+        }
+        if (
+          firstOpp &&
+          secondOpp &&
+          firstOpp.val >= 3 &&
+          secondOpp.val >= 5 &&
+          (secondOpp.val === 100 || secondOpp.val > firstOpp.val || firstOpp.val === 100)
+        ) {
+          extra.push('pin_or_skewer');
+          break;
+        }
+      }
+    }
+
+    // Discovered check: positive move giving check when moved piece does not directly attack the enemy king
+    if (!isNegative && move.san.includes('+') && movedPiece && toFileIdx >= 0) {
+      const oppColor: Color = move.color === 'w' ? 'b' : 'w';
+      let kingRow = -1;
+      let kingFile = -1;
+      for (let r = 0; r < 8; r += 1) {
+        for (let f = 0; f < 8; f += 1) {
+          const cell = board[r]?.[f];
+          if (cell?.type === 'k' && cell.color === oppColor) {
+            kingRow = r;
+            kingFile = f;
+            break;
+          }
+        }
+        if (kingRow >= 0) break;
+      }
+      if (kingRow >= 0) {
+        const pieceRow = 8 - toRankNum;
+        const dr = kingRow - pieceRow;
+        const df = kingFile - toFileIdx;
+        const absDr = Math.abs(dr);
+        const absDf = Math.abs(df);
+        let directCheck = false;
+        if (movedPiece.type === 'n') {
+          directCheck = (absDr === 2 && absDf === 1) || (absDr === 1 && absDf === 2);
+        } else if (movedPiece.type === 'p') {
+          const forward = move.color === 'w' ? -1 : 1;
+          directCheck = dr === forward && absDf === 1;
+        } else if (movedPiece.type === 'r' || movedPiece.type === 'b' || movedPiece.type === 'q') {
+          const isOrtho = dr === 0 || df === 0;
+          const isDiag = absDr === absDf && absDr > 0;
+          const aligns =
+            (movedPiece.type === 'r' && isOrtho) ||
+            (movedPiece.type === 'b' && isDiag) ||
+            (movedPiece.type === 'q' && (isOrtho || isDiag));
+          if (aligns) {
+            const stepR = dr === 0 ? 0 : dr / absDr;
+            const stepF = df === 0 ? 0 : df / absDf;
+            let clear = true;
+            const steps = Math.max(absDr, absDf);
+            for (let s = 1; s < steps; s += 1) {
+              if (board[pieceRow + stepR * s]?.[toFileIdx + stepF * s]) {
+                clear = false;
+                break;
+              }
+            }
+            directCheck = clear;
+          }
+        }
+        if (!directCheck) {
+          extra.push('discovered_attack');
+        }
+      }
+    }
+  } catch {
+    // Keep tactical extraction resilient on malformed or edge-case positions
+  }
+  return extra;
+}
+
 export interface ExtractTacticalFactsParams {
   category: MoveCategory;
   evalBefore: NormalizedScore;
@@ -233,6 +441,12 @@ export function extractTacticalFacts(
     }
     if (checkHangsPiece(move, afterBestReplyUci)) {
       facts.push('hangs_piece');
+    }
+  }
+
+  for (const fact of detectExtendedFacts(move, params, isNegative)) {
+    if (!facts.includes(fact)) {
+      facts.push(fact);
     }
   }
 

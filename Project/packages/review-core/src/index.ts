@@ -5,3 +5,6 @@ export * from './phases.js';
 export * from './explanations.js';
 export * from './annotatedPgn.js';
 export * from './basicReview.js';
+export * from './holisticDigest.js';
+export * from './references.js';
+export * from './studyLessons.js';
