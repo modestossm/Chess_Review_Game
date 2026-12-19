@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   INITIAL_FEN,
   applyMove,
@@ -9,6 +9,7 @@ import {
   type Square,
 } from '@chess/chess-core';
 import {
+  buildHolisticGameDigest,
   buildLocalExplanation,
   classifyMove,
   convertUciPvToSan,
@@ -16,8 +17,10 @@ import {
   exportAnnotatedPgn,
   formatScore,
   getTerminalPositionScore,
+  matchGameReferences,
   scoreToWhiteWinPercent,
   type BasicGameReview,
+  type CompactMoveDigest,
   type MoveCategory,
   type RetryAttemptEvaluation,
   type ReviewedMove,
@@ -30,13 +33,14 @@ import {
   ListOrdered,
   RefreshCw,
   RotateCcw,
-  Send,
   Settings,
   Share2,
   Sparkles,
   X,
 } from 'lucide-react';
 import { AIConfigModal } from '../components/AIConfigModal';
+import { AiReviewPanel } from '../components/AiReviewPanel';
+import { StudyBoardModal, type StudyLabLaunchRequest } from '../components/StudyBoardModal';
 import { ChessBoard, type BoardArrow } from '../components/ChessBoard';
 import { EvalBar } from '../components/EvalBar';
 import { EvalChart } from '../components/EvalChart';
@@ -55,11 +59,18 @@ import { useI18n } from '../i18n/I18nContext';
 import { apiClient } from '../services/apiClient';
 import { getBotAvatarUrl } from '../services/playerAvatar';
 import {
-  explainMoveWithAi,
+  explainMoveInGameContext,
   extractCandidateMoveFromQuestion,
+  formatHolisticReportAsMarkdown,
+  generateHolisticGameReview,
   isAiConfigured,
   loadAiConfig,
   type AiCoachConfig,
+  type HolisticAiReport,
+  type HolisticCoverageMode,
+  type HolisticFollowUpItem,
+  type HolisticProgressEvent,
+  type SharedHolisticAiReport,
 } from '../services/aiCoach';
 import {
   REVIEW_DEPTH_PRESETS,
@@ -71,11 +82,11 @@ import {
 } from '../services/engineService';
 import { soundService } from '../services/sound';
 import {
-  getCachedAiExplanation,
-  saveCachedAiExplanation,
+  getLatestHolisticReportForGame,
+  saveCachedHolisticReport,
   updateGameReview,
   updateGameSyncMeta,
-  type CachedAiExplanation,
+  type CachedHolisticAiReport,
   type StoredGame,
 } from '../services/storage';
 import { fetchRemoteReviewIfNeeded, syncReviewSaved } from '../services/syncService';
@@ -93,19 +104,6 @@ interface SequencePlaybackState {
   lastMove: BoardArrow | null;
 }
 
-interface QuestionAnswerState {
-  question: string;
-  verifiedCandidate?: {
-    san: string;
-    evalText: string;
-    lineSan: string[];
-  };
-  aiText?: string;
-  aiModel?: string;
-  engineEval?: string;
-  error?: string;
-}
-
 function parseUciArrow(uci: string | null): BoardArrow | null {
   if (!uci || uci.length < 4) {
     return null;
@@ -116,13 +114,14 @@ function parseUciArrow(uci: string | null): BoardArrow | null {
   };
 }
 
-function buildAiCacheKey(
+function buildHolisticReportKey(
   gameId: string,
-  ply: number,
+  review: BasicGameReview,
   config: AiCoachConfig,
-  locale: string,
+  locale: 'pt-BR' | 'en',
+  coverageMode: HolisticCoverageMode,
 ): string {
-  return `${gameId}:${ply}:${config.provider}:${config.model}:${config.tone}:${config.reasoningEffort ?? 'auto'}:${locale}`;
+  return `${gameId}:${review.analyzedAt}:D${review.depth}:${config.provider}:${config.model}:${config.tone}:${config.reasoningEffort ?? 'auto'}:${locale}:${coverageMode}`;
 }
 
 export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: ReviewViewProps) {
@@ -131,6 +130,12 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
   const { playerAvatarUrl } = usePlayerAvatar();
   const [shareCopied, setShareCopied] = useState<boolean>(false);
   const [shareBusy, setShareBusy] = useState<boolean>(false);
+  const [shareModalOpen, setShareModalOpen] = useState<boolean>(false);
+  const [includeAiInShare, setIncludeAiInShare] = useState<boolean>(false);
+  const [reviewTab, setReviewTab] = useState<'standard' | 'ai'>('standard');
+  const [mobileBoardCollapsed, setMobileBoardCollapsed] = useState<boolean>(false);
+  const [studyLabRequest, setStudyLabRequest] = useState<StudyLabLaunchRequest | null>(null);
+  const [studyLessonsRefreshKey, setStudyLessonsRefreshKey] = useState<number>(0);
 
   const [review, setReview] = useState<BasicGameReview | undefined>(game.review);
   const [depthPreset, setDepthPreset] = useState<ReviewDepthPreset>(() =>
@@ -198,19 +203,21 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
   // "Show sequence" PV playback state
   const [sequencePlayback, setSequencePlayback] = useState<SequencePlaybackState | null>(null);
 
-  // Client-side AI Coach state
+  // Client-side holistic AI Review state
   const [aiConfig, setAiConfig] = useState<AiCoachConfig>(() => loadAiConfig());
   const [aiModalOpen, setAiModalOpen] = useState<boolean>(false);
-  const [aiExplanations, setAiExplanations] = useState<Record<number, CachedAiExplanation>>({});
-  const [aiBusy, setAiBusy] = useState<boolean>(false);
-  const [aiBatchBusy, setAiBatchBusy] = useState<boolean>(false);
+  const [coverageMode, setCoverageMode] = useState<HolisticCoverageMode>('hybrid');
+  const [cachedReportEntry, setCachedReportEntry] = useState<CachedHolisticAiReport | null>(null);
+  const [aiGenerating, setAiGenerating] = useState<boolean>(false);
+  const [aiProgress, setAiProgress] = useState<HolisticProgressEvent | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
-  const [questionInput, setQuestionInput] = useState<string>('');
+  const [explainingPly, setExplainingPly] = useState<number | null>(null);
   const [questionBusy, setQuestionBusy] = useState<boolean>(false);
-  const [questionAnswer, setQuestionAnswer] = useState<QuestionAnswerState | null>(null);
+  const [markdownCopied, setMarkdownCopied] = useState<boolean>(false);
 
   const abortRef = useRef<AbortController | null>(null);
   const retryAbortRef = useRef<AbortController | null>(null);
+  const aiAbortRef = useRef<AbortController | null>(null);
   const prevSoundPlyRef = useRef<number>(0);
 
   const depthConfig = REVIEW_DEPTH_PRESETS[depthPreset];
@@ -280,9 +287,18 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
     setRetryPlayedSan(null);
     setRetryLine([]);
     setRetryCurrentScore(null);
+    aiAbortRef.current?.abort();
     setSequencePlayback(null);
-    setQuestionAnswer(null);
     setAiError(null);
+    setAiGenerating(false);
+    setAiProgress(null);
+    setExplainingPly(null);
+    setQuestionBusy(false);
+    setMobileBoardCollapsed(false);
+    setReviewTab('standard');
+    setShareModalOpen(false);
+    setIncludeAiInShare(false);
+    setStudyLabRequest(null);
   }, [game.id, game.moves.length, game.review]);
 
   useEffect(() => {
@@ -314,6 +330,7 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
       active = false;
       abortRef.current?.abort();
       retryAbortRef.current?.abort();
+      aiAbortRef.current?.abort();
     };
     // Only auto-start when opening a game without saved review
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -590,29 +607,27 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
     }
   }, [activePly, activeReviewedMove, retryTarget, sequencePlayback]);
 
-  // Load cached AI explanation for displayed move
+  // Load latest cached holistic AI report for this game from IndexedDB (or shared report payload)
   useEffect(() => {
-    if (!displayedMoveForCard || !isAiConfigured(aiConfig)) {
+    let cancelled = false;
+    if (readOnlyShared) {
+      setCachedReportEntry(null);
       return;
     }
-    const ply = displayedMoveForCard.ply;
-    const cacheKey = buildAiCacheKey(game.id, ply, aiConfig, locale);
-    let cancelled = false;
-    void getCachedAiExplanation(cacheKey).then((cached) => {
-      if (!cancelled && cached) {
-        setAiExplanations((prev) => ({ ...prev, [ply]: cached }));
-      }
-    });
+    void getLatestHolisticReportForGame(game.id)
+      .then((entry) => {
+        if (!cancelled) {
+          setCachedReportEntry(entry ?? null);
+          if (entry) {
+            setCoverageMode(entry.coverageMode);
+          }
+        }
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [aiConfig, displayedMoveForCard, game.id, locale]);
-
-  // Clear question answer when navigating between moves
-  useEffect(() => {
-    setQuestionAnswer(null);
-    setAiError(null);
-  }, [activePly]);
+  }, [game.id, readOnlyShared]);
 
   // Show green best-move arrow for the position currently displayed on the board (before upcoming move).
   const bestMoveArrow = useMemo(() => {
@@ -958,7 +973,49 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
     URL.revokeObjectURL(url);
   };
 
-  const handleShareReview = async () => {
+  const holisticDigest = useMemo(() => {
+    if (!review) return null;
+    return buildHolisticGameDigest(game.moves, review, {
+      whiteName: game.whiteName,
+      blackName: game.blackName,
+      result: game.gameOver.result,
+      reason: game.gameOver.reason,
+      humanColor: game.humanColor,
+      botElo: game.botElo,
+      mode: game.mode,
+    });
+  }, [game.blackName, game.botElo, game.gameOver.reason, game.gameOver.result, game.humanColor, game.mode, game.moves, game.whiteName, review]);
+
+  const matchedReferences = useMemo(() => {
+    if (!holisticDigest) return null;
+    return matchGameReferences(holisticDigest);
+  }, [holisticDigest]);
+
+  const activeSharedAiReport = readOnlyShared ? (game.sharedAiReport ?? null) : null;
+  const displayedAiReport: HolisticAiReport | null = activeSharedAiReport
+    ? activeSharedAiReport
+    : (cachedReportEntry?.report ?? null);
+  const displayedAiMeta = activeSharedAiReport
+    ? {
+        model: activeSharedAiReport.meta.model,
+        provider: activeSharedAiReport.meta.provider,
+        coverageMode: activeSharedAiReport.meta.coverageMode,
+        reviewDepth: activeSharedAiReport.meta.reviewDepth,
+        createdAt: activeSharedAiReport.meta.createdAt,
+        isShared: true,
+      }
+    : cachedReportEntry
+      ? {
+          model: cachedReportEntry.model,
+          provider: cachedReportEntry.provider,
+          coverageMode: cachedReportEntry.coverageMode,
+          reviewDepth: cachedReportEntry.reviewDepth,
+          createdAt: cachedReportEntry.createdAt,
+          isShared: false,
+        }
+      : null;
+
+  const handlePublishShare = async () => {
     if (!review || !user || readOnlyShared) {
       return;
     }
@@ -974,7 +1031,24 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
       if (!targetGame.remoteId) {
         return;
       }
-      const res = await apiClient.setReviewShare(targetGame.remoteId, true);
+
+      const aiPayload: SharedHolisticAiReport | null =
+        includeAiInShare && cachedReportEntry
+          ? {
+              ...cachedReportEntry.report,
+              meta: {
+                model: cachedReportEntry.model,
+                provider: cachedReportEntry.provider,
+                tone: cachedReportEntry.tone,
+                coverageMode: cachedReportEntry.coverageMode,
+                locale: cachedReportEntry.locale,
+                reviewDepth: cachedReportEntry.reviewDepth,
+                createdAt: cachedReportEntry.createdAt,
+              },
+            }
+          : null;
+
+      const res = await apiClient.setReviewShare(targetGame.remoteId, true, aiPayload);
       await updateGameSyncMeta(targetGame.id, {
         shareId: res.shareId,
         isShared: res.isPublic,
@@ -989,171 +1063,233 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
         const shareUrl = `${window.location.origin}/?share=${encodeURIComponent(res.shareId)}`;
         await navigator.clipboard.writeText(shareUrl).catch(() => undefined);
         setShareCopied(true);
-        setTimeout(() => setShareCopied(false), 2000);
+        setTimeout(() => setShareCopied(false), 2500);
       }
+      setShareModalOpen(false);
     } finally {
       setShareBusy(false);
     }
   };
 
-  const explainSingleMoveWithAi = async (targetMove: ReviewedMove) => {
+  const handleGenerateHolisticReport = async (mode: HolisticCoverageMode) => {
+    if (!review || !holisticDigest || !matchedReferences) return;
     if (!isAiConfigured(aiConfig)) {
       setAiModalOpen(true);
       return;
     }
-    const cacheKey = buildAiCacheKey(game.id, targetMove.ply, aiConfig, locale);
-    const existing = await getCachedAiExplanation(cacheKey);
-    if (existing) {
-      setAiExplanations((prev) => ({ ...prev, [targetMove.ply]: existing }));
+    aiAbortRef.current?.abort();
+    const controller = new AbortController();
+    aiAbortRef.current = controller;
+
+    setAiGenerating(true);
+    setAiProgress({ stage: 'main', done: 0, total: 1 });
+    setAiError(null);
+    setCoverageMode(mode);
+
+    try {
+      const { report, model, provider } = await generateHolisticGameReview(
+        holisticDigest,
+        matchedReferences,
+        aiConfig,
+        {
+          locale,
+          coverageMode: mode,
+          onProgress: (evt) => setAiProgress(evt),
+          signal: controller.signal,
+        },
+      );
+      if (controller.signal.aborted) {
+        return;
+      }
+      const entry: CachedHolisticAiReport = {
+        key: buildHolisticReportKey(game.id, review, aiConfig, locale, mode),
+        gameId: game.id,
+        reviewDepth: review.depth,
+        reviewAnalyzedAt: review.analyzedAt,
+        report,
+        followUps: cachedReportEntry?.gameId === game.id ? cachedReportEntry.followUps : [],
+        model,
+        provider,
+        tone: aiConfig.tone,
+        coverageMode: mode,
+        locale,
+        createdAt: new Date().toISOString(),
+      };
+      await saveCachedHolisticReport(entry);
+      setCachedReportEntry(entry);
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') {
+        return;
+      }
+      const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
+      setAiError(`${t.review.aiError}${detail}`);
+    } finally {
+      if (!controller.signal.aborted) {
+        setAiGenerating(false);
+        setAiProgress(null);
+      }
+    }
+  };
+
+  const handleExplainRoutineMove = async (targetMove: CompactMoveDigest) => {
+    if (!holisticDigest || !cachedReportEntry) return;
+    if (!isAiConfigured(aiConfig)) {
+      setAiModalOpen(true);
       return;
     }
-    setAiBusy(true);
+    setExplainingPly(targetMove.ply);
     setAiError(null);
     try {
-      const result = await explainMoveWithAi(
+      const res = await explainMoveInGameContext(
         {
-          move: targetMove,
+          digest: holisticDigest,
+          targetMove,
+          reportSummary: `${cachedReportEntry.report.headline}: ${cachedReportEntry.report.executiveSummary}`,
           locale,
           tone: aiConfig.tone,
-          opening: review?.opening,
         },
         aiConfig,
       );
-      const cached: CachedAiExplanation = {
-        key: cacheKey,
-        text: result.text,
-        model: result.model,
-        provider: result.provider,
-        engineEval: result.engineEval,
-        createdAt: new Date().toISOString(),
+      const nextNotes = [
+        ...cachedReportEntry.report.moveNotes.filter((n) => n.ply !== targetMove.ply),
+        { ply: targetMove.ply, contextNote: res.text },
+      ].sort((a, b) => a.ply - b.ply);
+      const updatedEntry: CachedHolisticAiReport = {
+        ...cachedReportEntry,
+        report: {
+          ...cachedReportEntry.report,
+          moveNotes: nextNotes,
+        },
       };
-      await saveCachedAiExplanation(cached);
-      setAiExplanations((prev) => ({ ...prev, [targetMove.ply]: cached }));
+      await saveCachedHolisticReport(updatedEntry);
+      setCachedReportEntry(updatedEntry);
     } catch (err) {
       const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
       setAiError(`${t.review.aiError}${detail}`);
     } finally {
-      setAiBusy(false);
+      setExplainingPly(null);
     }
   };
 
-  const handleExplainKeyMomentsBatch = async () => {
-    if (!review) return;
+  const handleAskHolisticQuestion = async (question: string) => {
+    if (!holisticDigest || !review || questionBusy) return;
     if (!isAiConfigured(aiConfig)) {
       setAiModalOpen(true);
       return;
     }
-    const targets = review.moves.filter((m) => keyMoments.includes(m.ply)).slice(0, 6);
-    if (targets.length === 0) return;
 
-    setAiBatchBusy(true);
-    setAiError(null);
-    try {
-      for (const targetMove of targets) {
-        const cacheKey = buildAiCacheKey(game.id, targetMove.ply, aiConfig, locale);
-        const existing = await getCachedAiExplanation(cacheKey);
-        if (existing) {
-          setAiExplanations((prev) => ({ ...prev, [targetMove.ply]: existing }));
-          continue;
-        }
-        const result = await explainMoveWithAi(
-          {
-            move: targetMove,
-            locale,
-            tone: aiConfig.tone,
-            opening: review.opening,
-          },
-          aiConfig,
-        );
-        const cached: CachedAiExplanation = {
-          key: cacheKey,
-          text: result.text,
-          model: result.model,
-          provider: result.provider,
-          engineEval: result.engineEval,
-          createdAt: new Date().toISOString(),
-        };
-        await saveCachedAiExplanation(cached);
-        setAiExplanations((prev) => ({ ...prev, [targetMove.ply]: cached }));
-      }
-    } catch (err) {
-      const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
-      setAiError(`${t.review.aiError}${detail}`);
-    } finally {
-      setAiBatchBusy(false);
-    }
-  };
-
-  const handleAskQuestion = async (e: FormEvent) => {
-    e.preventDefault();
-    const q = questionInput.trim();
-    if (!q || !displayedMoveForCard || questionBusy) {
-      return;
-    }
-
-    setQuestionInput('');
     setQuestionBusy(true);
-    setQuestionAnswer(null);
+    setAiError(null);
 
     try {
-      const candidate = extractCandidateMoveFromQuestion(displayedMoveForCard.fenBefore, q);
-      let verifiedCandidate: QuestionAnswerState['verifiedCandidate'];
+      const focusReviewMove = displayedMoveForCard ?? null;
+      const focusCompactMove = focusReviewMove
+        ? (holisticDigest.moves.find((m) => m.ply === focusReviewMove.ply) ?? null)
+        : null;
 
-      if (candidate) {
-        const analysis = await analyzeSinglePosition(candidate.fenAfter, {
-          depth: Math.min(depthConfig.depth, 10),
-          multiPv: 1,
-        });
-        const topLine = analysis.lines[0];
-        const evalText = topLine ? formatScore(topLine.score) : '0.0';
-        const pvSan = topLine?.pv ? convertUciPvToSan(candidate.fenAfter, topLine.pv, 5) : [];
-        verifiedCandidate = {
-          san: candidate.san,
-          evalText,
-          lineSan: [candidate.san, ...pvSan],
-        };
+      let verifiedCandidate: HolisticFollowUpItem['verifiedCandidate'];
+      if (focusReviewMove) {
+        const candidate = extractCandidateMoveFromQuestion(focusReviewMove.fenBefore, question);
+        if (candidate) {
+          const analysis = await analyzeSinglePosition(candidate.fenAfter, {
+            depth: Math.min(depthConfig.depth, 10),
+            multiPv: 1,
+          });
+          const topLine = analysis.lines[0];
+          const evalText = topLine ? formatScore(topLine.score) : '0.0';
+          const pvSan = topLine?.pv ? convertUciPvToSan(candidate.fenAfter, topLine.pv, 5) : [];
+          verifiedCandidate = {
+            san: candidate.san,
+            evalText,
+            lineSan: [candidate.san, ...pvSan],
+          };
+        }
       }
 
-      if (isAiConfigured(aiConfig)) {
-        const res = await explainMoveWithAi(
-          {
-            move: displayedMoveForCard,
-            locale,
-            tone: aiConfig.tone,
-            opening: review?.opening,
-            question: q,
-            candidateVerification: verifiedCandidate
-              ? {
+      const summaryContext = displayedAiReport
+        ? `${displayedAiReport.headline}: ${displayedAiReport.executiveSummary}`
+        : undefined;
+
+      const res = await explainMoveInGameContext(
+        {
+          digest: holisticDigest,
+          targetMove: focusCompactMove,
+          reportSummary: summaryContext,
+          locale,
+          tone: aiConfig.tone,
+          question,
+          candidateVerification: verifiedCandidate
+            ? {
                 candidateSan: verifiedCandidate.san,
                 candidateEval: verifiedCandidate.evalText,
                 candidateLineSan: verifiedCandidate.lineSan,
               }
-              : undefined,
-          },
-          aiConfig,
-        );
-        setQuestionAnswer({
-          question: q,
-          verifiedCandidate,
-          aiText: res.text,
-          aiModel: res.model,
-          engineEval: res.engineEval,
-        });
+            : undefined,
+        },
+        aiConfig,
+      );
+
+      const newFollowUp: HolisticFollowUpItem = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        question,
+        ply: focusCompactMove?.ply,
+        moveLabel: focusCompactMove?.label,
+        verifiedCandidate,
+        aiText: res.text,
+        aiModel: res.model,
+        createdAt: new Date().toISOString(),
+      };
+
+      if (cachedReportEntry) {
+        const updatedEntry: CachedHolisticAiReport = {
+          ...cachedReportEntry,
+          followUps: [...cachedReportEntry.followUps, newFollowUp],
+        };
+        await saveCachedHolisticReport(updatedEntry);
+        setCachedReportEntry(updatedEntry);
       } else {
-        setQuestionAnswer({
-          question: q,
-          verifiedCandidate,
-        });
+        const placeholderEntry: CachedHolisticAiReport = {
+          key: buildHolisticReportKey(game.id, review, aiConfig, locale, coverageMode),
+          gameId: game.id,
+          reviewDepth: review.depth,
+          reviewAnalyzedAt: review.analyzedAt,
+          report: {
+            headline: locale === 'pt-BR' ? 'Consulta com IA' : 'AI Q&A',
+            characterTags: [],
+            executiveSummary: '',
+            whiteAssessment: { summary: `${game.whiteName}: ${review.accuracyWhite}%`, strength: '', weakness: '' },
+            blackAssessment: { summary: `${game.blackName}: ${review.accuracyBlack}%`, strength: '', weakness: '' },
+            phases: [],
+            decisiveMoments: [],
+            moveNotes: [],
+            references: { techniques: [], historicalGames: [] },
+            studyPlan: [],
+          },
+          followUps: [newFollowUp],
+          model: res.model,
+          provider: res.provider,
+          tone: aiConfig.tone,
+          coverageMode,
+          locale,
+          createdAt: new Date().toISOString(),
+        };
+        await saveCachedHolisticReport(placeholderEntry);
+        setCachedReportEntry(placeholderEntry);
       }
     } catch (err) {
       const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
-      setQuestionAnswer({
-        question: q,
-        error: `${t.review.aiError}${detail}`,
-      });
+      setAiError(`${t.review.aiError}${detail}`);
     } finally {
       setQuestionBusy(false);
     }
+  };
+
+  const handleCopyMarkdown = () => {
+    if (!displayedAiReport || !holisticDigest) return;
+    const md = formatHolisticReportAsMarkdown(displayedAiReport, holisticDigest, locale);
+    void navigator.clipboard.writeText(md).catch(() => undefined);
+    setMarkdownCopied(true);
+    setTimeout(() => setMarkdownCopied(false), 2000);
   };
 
   const getReviewPlayerAvatarUrl = useCallback(
@@ -1174,20 +1310,25 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
   const bottomColor: Color = flipped ? 'b' : 'w';
   const progressPct = progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
 
-  const activeAiEntry = displayedMoveForCard
-    ? aiExplanations[displayedMoveForCard.ply]
-    : undefined;
   const localExplanation = displayedMoveForCard
     ? buildLocalExplanation(displayedMoveForCard, locale, review?.opening)
     : null;
+  const hasRealHolisticReport = Boolean(
+    displayedAiReport &&
+      (displayedAiReport.executiveSummary.trim().length > 0 ||
+        displayedAiReport.phases.length > 0 ||
+        displayedAiReport.decisiveMoments.length > 0),
+  );
+  const hideBoardOnMobile = !isDesktopReview && reviewTab === 'ai' && mobileBoardCollapsed;
 
   return (
     <div className="h-full min-h-0 flex flex-col lg:grid lg:grid-cols-[minmax(0,min(980px,calc(100dvh-85px)))_minmax(450px,520px)] lg:grid-rows-[minmax(0,auto)] lg:content-start gap-1.5 lg:gap-4 items-center lg:items-stretch justify-start lg:justify-center overflow-hidden">
       {/* Board + EvalBar + navigation */}
-      <div
-        data-testid="review-board-column"
-        className="w-full max-w-[calc(100dvh-250px)] sm:max-w-[min(80vw,calc(100dvh-260px))] lg:max-w-none flex flex-col justify-start gap-1 lg:gap-1.5 shrink-0"
-      >
+      {!hideBoardOnMobile && (
+        <div
+          data-testid="review-board-column"
+          className="w-full max-w-[calc(100dvh-250px)] sm:max-w-[min(80vw,calc(100dvh-260px))] lg:max-w-none flex flex-col justify-start gap-1 lg:gap-1.5 shrink-0"
+        >
         <div className="w-full flex items-stretch gap-1 sm:gap-2">
           <EvalBar
             score={evalBarData.score}
@@ -1253,6 +1394,7 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
           />
         </div>
       </div>
+      )}
 
       {/* Review sidebar: locked to left column height on desktop, zero scroll on mobile */}
       <div
@@ -1281,7 +1423,7 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
             >
               <ListOrdered className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">
-                {t.review.movesModalBtn} ({game.moves.length})
+                <span className="hidden sm:inline">{t.review.movesModalBtn} </span>({game.moves.length})
               </span>
             </button>
             {!isDesktopReview && review && !analyzing && (
@@ -1297,7 +1439,7 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
                 }`}
               >
                 <BarChart3 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                <span className="truncate">{t.review.statsBtn}</span>
+                <span className="hidden sm:inline truncate">{t.review.statsBtn}</span>
                 {categoryFilter && (
                   <span
                     data-testid="mobile-filter-indicator"
@@ -1307,6 +1449,51 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
                 )}
               </button>
             )}
+            {review && !analyzing && (
+              <div
+                data-testid="review-mode-switch"
+                className="inline-flex items-center rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-100 dark:bg-stone-900 p-0.5 shrink-0"
+              >
+                <button
+                  type="button"
+                  data-testid="review-tab-standard"
+                  title={t.review.tabs.standardTitle}
+                  onClick={() => {
+                    setReviewTab('standard');
+                    setMobileBoardCollapsed(false);
+                  }}
+                  className={`h-6 px-2 rounded-md text-[11px] font-semibold whitespace-nowrap transition cursor-pointer ${
+                    reviewTab === 'standard'
+                      ? 'bg-white dark:bg-[#2a2825] text-stone-900 dark:text-stone-50 shadow-xs'
+                      : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
+                  }`}
+                >
+                  {t.review.tabs.standard}
+                </button>
+                <button
+                  type="button"
+                  data-testid="review-tab-ai"
+                  title={t.review.tabs.aiTitle}
+                  onClick={() => setReviewTab('ai')}
+                  className={`h-6 inline-flex items-center gap-1 px-2 rounded-md text-[11px] font-semibold whitespace-nowrap transition cursor-pointer ${
+                    reviewTab === 'ai'
+                      ? 'bg-indigo-600 text-white shadow-xs'
+                      : 'text-stone-600 dark:text-stone-400 hover:text-indigo-600 dark:hover:text-indigo-300'
+                  }`}
+                >
+                  <Sparkles className="w-3 h-3 shrink-0" />
+                  <span>{t.review.tabs.ai}</span>
+                  {hasRealHolisticReport && (
+                    <span
+                      data-testid="ai-report-ready-dot"
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                        reviewTab === 'ai' ? 'bg-emerald-300' : 'bg-indigo-500'
+                      }`}
+                    />
+                  )}
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
@@ -1315,7 +1502,10 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
                 type="button"
                 data-testid="share-review-btn"
                 disabled={!review || shareBusy}
-                onClick={() => void handleShareReview()}
+                onClick={() => {
+                  setIncludeAiInShare(false);
+                  setShareModalOpen(true);
+                }}
                 title={t.review.shareBtn}
                 className="h-7 w-7 lg:h-auto lg:w-auto inline-flex items-center justify-center lg:gap-1 lg:px-2 lg:py-1 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-40 text-xs font-medium cursor-pointer"
               >
@@ -1471,11 +1661,50 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
           </div>
         )}
 
-        {/* Accuracy, Category Statistics (inline on desktop, modal button on mobile), Eval Graph & AI Coach */}
-        {review && !retryTarget && (
+        {/* Standard (non-AI) review tab vs Holistic AI Review tab */}
+        {review && !retryTarget && reviewTab === 'ai' && holisticDigest && matchedReferences && (
+          <AiReviewPanel
+            review={review}
+            digest={holisticDigest}
+            matchedRefs={matchedReferences}
+            activePly={activePly}
+            aiConfig={aiConfig}
+            report={displayedAiReport}
+            reportMeta={displayedAiMeta}
+            followUps={readOnlyShared ? [] : (cachedReportEntry?.followUps ?? [])}
+            generating={aiGenerating}
+            progress={aiProgress}
+            error={aiError}
+            coverageMode={coverageMode}
+            readOnlyShared={readOnlyShared}
+            isDesktop={isDesktopReview}
+            mobileBoardCollapsed={mobileBoardCollapsed}
+            studyLessonsRefreshKey={studyLessonsRefreshKey}
+            onToggleMobileBoard={() => setMobileBoardCollapsed((v) => !v)}
+            onCoverageModeChange={setCoverageMode}
+            onSelectPly={selectPlyClean}
+            onGenerate={(mode) => void handleGenerateHolisticReport(mode)}
+            onCancelGenerate={() => {
+              aiAbortRef.current?.abort();
+              setAiGenerating(false);
+              setAiProgress(null);
+            }}
+            onOpenAiSettings={() => setAiModalOpen(true)}
+            onExplainRoutineMove={handleExplainRoutineMove}
+            explainingPly={explainingPly}
+            onAskQuestion={handleAskHolisticQuestion}
+            questionBusy={questionBusy}
+            onCopyMarkdown={handleCopyMarkdown}
+            markdownCopied={markdownCopied}
+            onOpenStudyLab={(req) => setStudyLabRequest(req)}
+          />
+        )}
+
+        {/* Accuracy, Category Statistics (inline on desktop, modal button on mobile), Eval Graph & Local Coach */}
+        {review && !retryTarget && reviewTab === 'standard' && (
           <>
             {isDesktopReview && (
-              <div className="shrink-0">
+              <div className="flex-1 min-h-0 flex flex-col">
                 <ReviewStatsCard
                   review={review}
                   variant="sidebar"
@@ -1528,17 +1757,17 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
               />
             </div>
 
-            {/* Coach / AI Explanation Card (stretches down to match bottom of board controls) */}
+            {/* Pure local Stockfish Explanation Card (fixed height on desktop; fills locked mobile space with zero layout shift) */}
             {displayedMoveForCard && (
               <div
                 data-testid="coach-card"
-                className="flex-1 min-h-0 overflow-hidden flex flex-col rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] px-2 py-1.5 gap-1"
+                className="flex-1 min-h-0 lg:flex-none lg:h-[116px] overflow-hidden flex flex-col rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] px-3 py-2 gap-1"
               >
                 <div
                   data-testid="coach-card-header"
-                  className="shrink-0 flex flex-nowrap lg:flex-wrap items-center justify-between gap-1.5"
+                  className="shrink-0 flex flex-nowrap items-center justify-between gap-1.5"
                 >
-                  <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 flex-1 overflow-hidden">
+                  <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
                     <MoveCategoryBadge
                       compact
                       truncateLabel={!isDesktopReview}
@@ -1553,148 +1782,36 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
                       ({formatScore(displayedMoveForCard.evalAfter)})
                     </span>
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      data-testid="ai-explain-move-btn"
-                      disabled={aiBusy || aiBatchBusy}
-                      onClick={() => void explainSingleMoveWithAi(displayedMoveForCard)}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-indigo-500/40 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-[11px] font-semibold whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
-                    >
-                      <Bot className="w-3 h-3 shrink-0" />
-                      {aiBusy ? t.review.explainingWithAi : t.review.explainWithAi}
-                    </button>
-                    {isDesktopReview && (
-                      <button
-                        type="button"
-                        data-testid="ai-explain-key-moments-btn"
-                        disabled={aiBusy || aiBatchBusy || keyMoments.length === 0}
-                        onClick={() => void handleExplainKeyMomentsBatch()}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-[11px] font-medium whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
-                      >
-                        <Sparkles className="w-3 h-3 shrink-0" />
-                        {t.review.explainKeyMoments}
-                      </button>
-                    )}
-                  </div>
+                  {displayedMoveForCard.phase && (
+                    <span className="px-2 py-0.5 rounded-full bg-stone-200/80 dark:bg-stone-800 text-stone-700 dark:text-stone-300 text-[10px] font-semibold whitespace-nowrap shrink-0">
+                      {t.review.phases[displayedMoveForCard.phase]}
+                    </span>
+                  )}
                 </div>
 
-                {localExplanation && (
-                  <p
-                    data-testid="move-local-explanation"
-                    className="shrink-0 text-xs text-stone-700 dark:text-stone-200 leading-snug"
-                  >
-                    {localExplanation}
-                  </p>
-                )}
-
-                {/* Always-visible fixed AI response box (fills space down to the question input) */}
-                <div
-                  data-testid="ai-response-box"
-                  className="flex-1 min-h-0 overflow-y-auto rounded-lg border border-indigo-500/25 bg-stone-50/80 dark:bg-stone-900/60 p-1.5 space-y-1"
-                >
-                  {aiError && <p className="text-xs text-rose-500">{aiError}</p>}
-
-                  {(aiBusy || aiBatchBusy || questionBusy) && (
-                    <p className="text-xs font-medium text-indigo-600 dark:text-indigo-300">
-                      {questionBusy ? t.review.verifyingLine : t.review.explainingWithAi}
+                <div className="flex-1 min-h-0 overflow-y-auto pr-0.5">
+                  {localExplanation && (
+                    <p
+                      data-testid="move-local-explanation"
+                      className="text-xs text-stone-700 dark:text-stone-200 leading-snug"
+                    >
+                      {localExplanation}
                     </p>
                   )}
-
-                  {activeAiEntry && (
-                    <div data-testid="ai-move-explanation" className="space-y-1">
-                      <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <span
-                          data-testid="ai-generated-badge"
-                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-600 text-white font-bold uppercase tracking-wider"
-                        >
-                          {t.review.generatedByAi}
-                        </span>
-                        <span className="font-mono text-stone-500 dark:text-stone-400">
-                          {t.review.engineEvalLabel}: {activeAiEntry.engineEval} · {activeAiEntry.model}
-                        </span>
-                      </div>
-                      <p className="text-xs text-stone-800 dark:text-stone-100 leading-snug lg:leading-relaxed">
-                        {activeAiEntry.text}
-                      </p>
-                    </div>
-                  )}
-
-                  {questionAnswer && (
-                    <div
-                      data-testid="ai-question-answer"
-                      className="rounded-lg border border-stone-200 dark:border-stone-700 bg-white/80 dark:bg-stone-950/70 p-2 space-y-1.5 text-xs"
-                    >
-                      <p
-                        data-testid="ai-question-title"
-                        className="font-semibold text-xs text-stone-900 dark:text-stone-100 leading-snug border-b border-stone-200/80 dark:border-stone-800 pb-1"
-                      >
-                        {questionAnswer.question}
-                      </p>
-                      {questionAnswer.verifiedCandidate && (
-                        <div className="flex flex-wrap items-center justify-between gap-1 text-emerald-700 dark:text-emerald-300 font-medium">
-                          <span>
-                            {t.review.stockfishVerifiedLabel}:{' '}
-                            <strong className="font-mono">
-                              {questionAnswer.verifiedCandidate.san}
-                            </strong>{' '}
-                            ({questionAnswer.verifiedCandidate.evalText})
-                          </span>
-                          <span className="font-mono text-[11px] text-stone-500 dark:text-stone-400">
-                            {questionAnswer.verifiedCandidate.lineSan.join(' ')}
-                          </span>
-                        </div>
-                      )}
-                      {questionAnswer.aiText && (
-                        <p className="text-xs text-stone-800 dark:text-stone-100 leading-snug lg:leading-relaxed">
-                          <span className="inline-block mr-1.5 px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold uppercase">
-                            {t.review.generatedByAi}
-                          </span>
-                          {questionAnswer.aiText}
-                        </p>
-                      )}
-                      {questionAnswer.error && (
-                        <p className="text-rose-500">{questionAnswer.error}</p>
-                      )}
-                    </div>
-                  )}
-
-                  {!aiError &&
-                    !aiBusy &&
-                    !aiBatchBusy &&
-                    !questionBusy &&
-                    !activeAiEntry &&
-                    !questionAnswer && (
-                      <p className="text-xs text-stone-500 dark:text-stone-400 leading-relaxed">
-                        {t.review.aiResponsePlaceholder}
-                      </p>
-                    )}
                 </div>
 
-                {/* Ask about a position / candidate line (verified by Stockfish first) */}
-                <form
-                  data-testid="ai-question-form"
-                  onSubmit={(e) => void handleAskQuestion(e)}
-                  className="shrink-0 flex items-center gap-1.5"
-                >
-                  <input
-                    type="text"
-                    data-testid="ai-question-input"
-                    value={questionInput}
-                    onChange={(e) => setQuestionInput(e.target.value)}
-                    placeholder={t.review.askQuestionPlaceholder}
-                    className="flex-1 min-w-0 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 px-2.5 py-1 text-xs"
-                  />
-                  <button
-                    type="submit"
-                    data-testid="ai-question-submit"
-                    disabled={questionBusy || !questionInput.trim()}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-stone-800 dark:bg-stone-700 hover:bg-stone-700 text-white text-xs font-semibold disabled:opacity-40 cursor-pointer shrink-0"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    {t.review.askQuestionBtn}
-                  </button>
-                </form>
+                <div className="shrink-0 h-[20px] pt-1 border-t border-stone-200/80 dark:border-stone-800 flex items-center gap-1.5 text-[11px] min-w-0">
+                  {displayedMoveForCard.pvSan && displayedMoveForCard.pvSan.length > 0 && (
+                    <>
+                      <span className="font-semibold text-stone-500 dark:text-stone-400 shrink-0">
+                        {t.review.bestLineLabel}:
+                      </span>
+                      <span className="font-mono text-emerald-700 dark:text-emerald-400 truncate">
+                        {displayedMoveForCard.pvSan.join(' ')}
+                      </span>
+                    </>
+                  )}
+                </div>
               </div>
             )}
 
@@ -1880,6 +1997,91 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
             </button>
           </div>
         </div>
+      )}
+
+      {shareModalOpen && !readOnlyShared && user && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-3"
+          onClick={() => setShareModalOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            data-testid="share-review-modal"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#1f1d1a] p-4 shadow-2xl space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold flex items-center gap-1.5">
+                <Share2 className="w-4 h-4 text-emerald-500" />
+                {t.review.shareModal.title}
+              </h2>
+              <button
+                type="button"
+                aria-label={t.review.shareModal.cancel}
+                onClick={() => setShareModalOpen(false)}
+                className="p-1.5 rounded-lg text-stone-500 hover:bg-stone-200 dark:hover:bg-stone-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-stone-600 dark:text-stone-300 leading-relaxed">
+              {t.review.shareModal.description}
+            </p>
+            {cachedReportEntry && hasRealHolisticReport ? (
+              <label className="flex items-start gap-2 rounded-xl border border-indigo-500/30 bg-indigo-500/5 p-2.5 text-xs cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-testid="share-include-ai-checkbox"
+                  checked={includeAiInShare}
+                  onChange={(e) => setIncludeAiInShare(e.target.checked)}
+                  className="mt-0.5 rounded"
+                />
+                <span className="space-y-0.5">
+                  <span className="block font-semibold text-stone-800 dark:text-stone-100">
+                    {t.review.shareModal.includeAiLabel}
+                  </span>
+                  <span className="block text-[11px] text-stone-500 dark:text-stone-400">
+                    {t.review.shareModal.includeAiHint}
+                  </span>
+                </span>
+              </label>
+            ) : (
+              <p className="rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-stone-900/60 p-2 text-[11px] text-stone-500 dark:text-stone-400">
+                {t.review.shareModal.noAiHint}
+              </p>
+            )}
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShareModalOpen(false)}
+                className="px-3 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 text-xs font-medium cursor-pointer"
+              >
+                {t.review.shareModal.cancel}
+              </button>
+              <button
+                type="button"
+                data-testid="confirm-share-review-btn"
+                disabled={shareBusy}
+                onClick={() => void handlePublishShare()}
+                className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+              >
+                {shareCopied ? t.review.shareModal.copiedBtn : t.review.shareModal.copyLinkBtn}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {studyLabRequest && (
+        <StudyBoardModal
+          request={studyLabRequest}
+          aiConfig={aiConfig}
+          isDesktop={isDesktopReview}
+          onOpenAiSettings={() => setAiModalOpen(true)}
+          onLessonSaved={() => setStudyLessonsRefreshKey((k) => k + 1)}
+          onClose={() => setStudyLabRequest(null)}
+        />
       )}
 
       {aiModalOpen && (

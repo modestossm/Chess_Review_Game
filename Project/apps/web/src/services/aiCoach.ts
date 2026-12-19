@@ -1,5 +1,22 @@
-import { applyMove, type Square } from '@chess/chess-core';
-import { formatScore, type MoveCategory, type OpeningInfo, type ReviewedMove } from '@chess/review-core';
+import { applyMove, INITIAL_FEN, type Square } from '@chess/chess-core';
+import {
+  formatHolisticDigestForPrompt,
+  formatReferencesForPrompt,
+  formatScore,
+  validateStudyLesson,
+  type CompactMoveDigest,
+  type DecisiveMomentType,
+  type GamePhase,
+  type HolisticGameDigest,
+  type MatchedGameReferences,
+  type MoveCategory,
+  type OpeningInfo,
+  type RawStudyLessonInput,
+  type ReviewedMove,
+  type StudyLength,
+  type StudyLesson,
+  type StudyPerspective,
+} from '@chess/review-core';
 
 export type AiProvider =
   | 'none'
@@ -695,6 +712,9 @@ async function callViaStatelessProxy(params: {
   user: string;
   engineEval: string;
   reasoningEffort: ReasoningEffort;
+  maxTokens?: number;
+  responseFormat?: 'text' | 'json';
+  temperature?: number;
   signal?: AbortSignal;
 }): Promise<AiExplanationResult> {
   const proxyProvider = params.provider === 'openai_oauth' ? 'openai' : params.provider;
@@ -711,9 +731,10 @@ async function callViaStatelessProxy(params: {
       model: params.model,
       system: params.system,
       user: params.user,
-      temperature: 0.3,
-      maxTokens: 350,
+      temperature: params.temperature ?? 0.3,
+      maxTokens: params.maxTokens ?? 350,
       reasoningEffort: params.reasoningEffort,
+      responseFormat: params.responseFormat ?? 'text',
     }),
   });
   if (!res.ok) {
@@ -733,6 +754,314 @@ async function callViaStatelessProxy(params: {
   };
 }
 
+interface CallAiProviderParams {
+  system: string;
+  user: string;
+  engineEval: string;
+  maxTokens?: number;
+  temperature?: number;
+  responseFormat?: 'text' | 'json';
+  signal?: AbortSignal;
+}
+
+async function callAiProvider(
+  params: CallAiProviderParams,
+  config: AiCoachConfig,
+): Promise<AiExplanationResult> {
+  if (!isAiConfigured(config)) {
+    throw new Error('AI provider not configured');
+  }
+
+  const model = config.model.trim() || DEFAULT_MODELS[config.provider];
+  const baseUrl = (config.baseUrl.trim() || DEFAULT_BASE_URLS[config.provider]).replace(/\/+$/, '');
+  const effort: ReasoningEffort = config.reasoningEffort ?? 'auto';
+  const maxTokens = params.maxTokens ?? 350;
+  const temperature = params.temperature ?? 0.3;
+  const responseFormat = params.responseFormat ?? 'text';
+  const { system, user, engineEval } = params;
+
+  // Enforce a 90s client-side timeout combined with caller abort signal so stalled models never spin forever.
+  const timeoutController = new AbortController();
+  let timedOut = false;
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    timeoutController.abort();
+  }, 90_000);
+  const onCallerAbort = () => timeoutController.abort();
+  if (params.signal) {
+    if (params.signal.aborted) {
+      clearTimeout(timeoutId);
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    params.signal.addEventListener('abort', onCallerAbort, { once: true });
+  }
+  const signal = timeoutController.signal;
+
+  const run = async (): Promise<AiExplanationResult> => {
+    // Optional stateless server CORS proxy (key passed strictly via header, never stored or logged)
+    if (config.useCorsProxy && config.provider !== 'custom' && config.provider !== 'none') {
+      return callViaStatelessProxy({
+        provider: config.provider,
+        apiKey: config.apiKey,
+        model,
+        system,
+        user,
+        engineEval,
+        reasoningEffort: effort,
+        maxTokens,
+        temperature,
+        responseFormat,
+        signal,
+      });
+    }
+
+    const tryDirectThenProxyOnCors = async (directFn: () => Promise<AiExplanationResult>) => {
+      try {
+        return await directFn();
+      } catch (err) {
+        if (
+          err instanceof TypeError &&
+          config.provider !== 'custom' &&
+          config.provider !== 'none' &&
+          config.apiKey.trim()
+        ) {
+          return callViaStatelessProxy({
+            provider: config.provider,
+            apiKey: config.apiKey,
+            model,
+            system,
+            user,
+            engineEval,
+            reasoningEffort: effort,
+            maxTokens,
+            temperature,
+            responseFormat,
+            signal,
+          });
+        }
+        throw err;
+      }
+    };
+
+    if (config.provider === 'gemini') {
+      return tryDirectThenProxyOnCors(async () => {
+        const endpoint = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(config.apiKey.trim())}`;
+        const baseGenerationConfig: Record<string, unknown> = {
+          temperature,
+          // Keep generous maxOutputTokens across all Gemini models so internal thinking never triggers MAX_TOKENS.
+          maxOutputTokens: Math.min(16384, Math.max(8192, maxTokens * 2)),
+        };
+        if (responseFormat === 'json') {
+          baseGenerationConfig.responseMimeType = 'application/json';
+        }
+
+        const generationConfigWithThinking: Record<string, unknown> = { ...baseGenerationConfig };
+        let hasThinkingConfig = false;
+        if (effort !== 'auto') {
+          if (isGemini25ThinkingModel(model)) {
+            const budgetMap: Record<Exclude<ReasoningEffort, 'auto'>, number> = {
+              low: 256,
+              medium: 1024,
+              high: 2048,
+            };
+            generationConfigWithThinking.thinkingConfig = { thinkingBudget: budgetMap[effort] };
+            hasThinkingConfig = true;
+          } else if (isGeminiNextGenThinkingModel(model)) {
+            generationConfigWithThinking.thinkingConfig = {
+              thinkingLevel: effort.toUpperCase(),
+            };
+            hasThinkingConfig = true;
+          }
+        }
+
+        const sendGemini = (genConfig: Record<string, unknown>) =>
+          fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal,
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: system }] },
+              contents: [{ role: 'user', parts: [{ text: user }] }],
+              generationConfig: genConfig,
+            }),
+          });
+
+        let res = await sendGemini(generationConfigWithThinking);
+        if (res.status === 400 && hasThinkingConfig) {
+          res = await sendGemini(baseGenerationConfig);
+        }
+        if (res.status === 400 && responseFormat === 'json') {
+          const noMimeConfig = { ...baseGenerationConfig };
+          delete noMimeConfig.responseMimeType;
+          res = await sendGemini(noMimeConfig);
+        }
+
+        if (!res.ok) {
+          let errDetail = `Gemini error ${res.status}`;
+          try {
+            const errJson = (await res.json()) as { error?: { message?: string } };
+            if (errJson?.error?.message) {
+              errDetail = `Gemini ${res.status}: ${errJson.error.message.slice(0, 140)}`;
+            }
+          } catch {
+            // ignore non-JSON body
+          }
+          throw new Error(errDetail);
+        }
+        const data = (await res.json()) as {
+          candidates?: Array<{
+            finishReason?: string;
+            content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+          }>;
+          promptFeedback?: { blockReason?: string };
+        };
+        const candidate = data.candidates?.[0];
+        const parts = candidate?.content?.parts ?? [];
+        const text =
+          parts
+            .filter((p) => !p.thought && typeof p.text === 'string')
+            .map((p) => p.text)
+            .join('')
+            .trim() || parts.find((p) => typeof p.text === 'string' && p.text.trim())?.text?.trim();
+        if (!text) {
+          const reason = candidate?.finishReason ?? data.promptFeedback?.blockReason ?? 'NO_TEXT';
+          throw new Error(`Empty Gemini response (${reason})`);
+        }
+        return { text, model, provider: config.provider, engineEval, generatedByAi: true };
+      });
+    }
+
+    if (config.provider === 'anthropic') {
+      return tryDirectThenProxyOnCors(async () => {
+        const useThinking = effort !== 'auto' && isAnthropicThinkingModel(model);
+        const budgetMap: Record<Exclude<ReasoningEffort, 'auto'>, number> = {
+          low: 1024,
+          medium: 2048,
+          high: 4096,
+        };
+        const anthropicBody: Record<string, unknown> = {
+          model,
+          max_tokens: useThinking
+            ? budgetMap[effort as Exclude<ReasoningEffort, 'auto'>] + maxTokens
+            : maxTokens,
+          system,
+          messages: [{ role: 'user', content: user }],
+        };
+        if (useThinking) {
+          anthropicBody.thinking = {
+            type: 'enabled',
+            budget_tokens: budgetMap[effort as Exclude<ReasoningEffort, 'auto'>],
+          };
+        }
+
+        const res = await fetch(`${baseUrl}/messages`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': config.apiKey.trim(),
+            'anthropic-version': '2023-06-01',
+            'anthropic-dangerous-direct-browser-access': 'true',
+          },
+          signal,
+          body: JSON.stringify(anthropicBody),
+        });
+        if (!res.ok) {
+          throw new Error(`Anthropic error ${res.status}`);
+        }
+        const data = (await res.json()) as {
+          content?: Array<{ type?: string; text?: string }>;
+        };
+        const text = data.content?.find((c) => c.type === 'text')?.text?.trim();
+        if (!text) {
+          throw new Error('Empty Anthropic response');
+        }
+        return { text, model, provider: config.provider, engineEval, generatedByAi: true };
+      });
+    }
+
+    // OpenAI, Groq, OpenRouter, OpenAI OAuth, or custom OpenAI-compatible (Ollama / LM Studio)
+    return tryDirectThenProxyOnCors(async () => {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      if (config.apiKey.trim()) {
+        headers.Authorization = `Bearer ${config.apiKey.trim()}`;
+      }
+      if (config.provider === 'openrouter') {
+        headers['HTTP-Referer'] =
+          typeof window !== 'undefined' ? window.location.origin : 'https://chess-review.local';
+        headers['X-Title'] = 'Chess Review Game';
+      }
+
+      const reasoningModel = isOpenAiReasoningModel(model);
+      const requestPayload: Record<string, unknown> = {
+        model,
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: user },
+        ],
+      };
+
+      if (reasoningModel) {
+        requestPayload.max_completion_tokens = Math.max(maxTokens, 900);
+        if (effort !== 'auto') {
+          requestPayload.reasoning_effort = effort;
+        }
+      } else {
+        requestPayload.temperature = temperature;
+        requestPayload.max_tokens = maxTokens;
+        if (config.provider === 'openrouter' && effort !== 'auto') {
+          requestPayload.reasoning = { effort };
+        }
+      }
+      if (responseFormat === 'json' && config.provider !== 'groq') {
+        requestPayload.response_format = { type: 'json_object' };
+      }
+
+      let res = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers,
+        signal,
+        body: JSON.stringify(requestPayload),
+      });
+      if (res.status === 400 && requestPayload.response_format) {
+        const retryPayload = { ...requestPayload };
+        delete retryPayload.response_format;
+        res = await fetch(`${baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers,
+          signal,
+          body: JSON.stringify(retryPayload),
+        });
+      }
+      if (!res.ok) {
+        throw new Error(`OpenAI-compatible error ${res.status}`);
+      }
+      const data = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const text = data.choices?.[0]?.message?.content?.trim();
+      if (!text) {
+        throw new Error('Empty AI response');
+      }
+
+      return { text, model, provider: config.provider, engineEval, generatedByAi: true };
+    });
+  };
+
+  try {
+    return await run();
+  } catch (err) {
+    if (timedOut) {
+      throw new Error('AI request timed out (90s)');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeoutId);
+    params.signal?.removeEventListener('abort', onCallerAbort);
+  }
+}
+
 /**
  * Calls the user's configured client-side AI provider (OpenAI-compatible, Gemini, or Anthropic)
  * to explain an engine-evaluated move or answer a verified variation question.
@@ -742,237 +1071,1151 @@ export async function explainMoveWithAi(
   config: AiCoachConfig,
   signal?: AbortSignal,
 ): Promise<AiExplanationResult> {
-  if (!isAiConfigured(config)) {
-    throw new Error('AI provider not configured');
-  }
-
-  const model = config.model.trim() || DEFAULT_MODELS[config.provider];
-  const baseUrl = (config.baseUrl.trim() || DEFAULT_BASE_URLS[config.provider]).replace(/\/+$/, '');
-  const effort: ReasoningEffort = config.reasoningEffort ?? 'auto';
   const { system, user, engineEval } = buildAiCoachPrompt(payload);
-
-  // Optional stateless server CORS proxy (key passed strictly via header, never stored or logged)
-  if (config.useCorsProxy && config.provider !== 'custom' && config.provider !== 'none') {
-    return callViaStatelessProxy({
-      provider: config.provider,
-      apiKey: config.apiKey,
-      model,
+  return callAiProvider(
+    {
       system,
       user,
       engineEval,
-      reasoningEffort: effort,
+      maxTokens: 350,
+      temperature: 0.3,
+      responseFormat: 'text',
       signal,
-    });
-  }
+    },
+    config,
+  );
+}
 
-  const tryDirectThenProxyOnCors = async (directFn: () => Promise<AiExplanationResult>) => {
-    try {
-      return await directFn();
-    } catch (err) {
-      if (
-        err instanceof TypeError &&
-        config.provider !== 'custom' &&
-        config.provider !== 'none' &&
-        config.apiKey.trim()
-      ) {
-        // Browser CORS or network restriction on direct provider endpoint: try stateless proxy if available
-        return callViaStatelessProxy({
-          provider: config.provider,
-          apiKey: config.apiKey,
-          model,
-          system,
-          user,
-          engineEval,
-          reasoningEffort: effort,
-          signal,
-        });
+// ---------------------------------------------------------------------------
+// Holistic Full-Game AI Review
+// ---------------------------------------------------------------------------
+
+export type HolisticCoverageMode = 'hybrid' | 'full';
+
+export interface HolisticPlayerAssessment {
+  summary: string;
+  strength: string;
+  weakness: string;
+}
+
+export interface HolisticPhaseReview {
+  phase: GamePhase;
+  verdict: string;
+  narrative: string;
+  keyLesson: string;
+}
+
+export interface HolisticDecisiveMoment {
+  ply: number;
+  type: DecisiveMomentType;
+  title: string;
+  impact: string;
+  betterIdea?: string;
+}
+
+export interface HolisticMoveNote {
+  ply: number;
+  contextNote: string;
+  connectionToGame?: string;
+}
+
+export interface HolisticTechniqueItem {
+  id?: string;
+  name: string;
+  explanation: string;
+  relatedPlies: number[];
+  source: 'curated' | 'ai';
+}
+
+export interface HolisticHistoricalGameItem {
+  id?: string;
+  title: string;
+  meta: string;
+  connection: string;
+  takeaway: string;
+  source: 'curated' | 'ai';
+}
+
+export interface HolisticStudyPlanItem {
+  title: string;
+  reason: string;
+  focusArea: 'opening' | 'middlegame' | 'endgame' | 'tactics' | 'calculation';
+}
+
+export interface HolisticAiReport {
+  headline: string;
+  characterTags: string[];
+  executiveSummary: string;
+  whiteAssessment: HolisticPlayerAssessment;
+  blackAssessment: HolisticPlayerAssessment;
+  phases: HolisticPhaseReview[];
+  decisiveMoments: HolisticDecisiveMoment[];
+  moveNotes: HolisticMoveNote[];
+  references: {
+    openingNote?: string;
+    techniques: HolisticTechniqueItem[];
+    historicalGames: HolisticHistoricalGameItem[];
+  };
+  studyPlan: HolisticStudyPlanItem[];
+}
+
+export interface SharedHolisticAiReport extends HolisticAiReport {
+  meta: {
+    model: string;
+    provider: string;
+    tone: CoachTone;
+    coverageMode: HolisticCoverageMode;
+    locale: 'pt-BR' | 'en';
+    reviewDepth: number;
+    createdAt: string;
+  };
+}
+
+export interface HolisticFollowUpItem {
+  id: string;
+  question: string;
+  ply?: number;
+  moveLabel?: string;
+  verifiedCandidate?: {
+    san: string;
+    evalText: string;
+    lineSan: string[];
+  };
+  aiText: string;
+  aiModel: string;
+  createdAt: string;
+}
+
+export interface HolisticProgressEvent {
+  stage: 'main' | 'batch';
+  done: number;
+  total: number;
+}
+
+const VALID_PHASES = new Set<GamePhase>(['opening', 'middlegame', 'endgame']);
+const VALID_DECISIVE_TYPES = new Set<DecisiveMomentType>([
+  'opening_deviation',
+  'turning_point',
+  'decisive_blunder',
+  'missed_win',
+  'brilliant_moment',
+  'endgame_collapse',
+]);
+const VALID_FOCUS_AREAS = new Set<HolisticStudyPlanItem['focusArea']>([
+  'opening',
+  'middlegame',
+  'endgame',
+  'tactics',
+  'calculation',
+]);
+
+/**
+ * Builds the grounded system and user prompts for a holistic whole-game AI review.
+ */
+export function buildHolisticGamePrompt(
+  digest: HolisticGameDigest,
+  matchedRefs: MatchedGameReferences,
+  options: { locale: 'pt-BR' | 'en'; tone: CoachTone },
+): { system: string; user: string } {
+  const { locale, tone } = options;
+  const toneDesc =
+    locale === 'pt-BR'
+      ? tone === 'casual'
+        ? 'descontraído, encorajador e direto'
+        : 'didático, claro e estruturado como um treinador experiente'
+      : tone === 'casual'
+        ? 'friendly, encouraging, and direct'
+        : 'didactic, clear, and structured like an experienced coach';
+
+  const notableMoves = digest.moves
+    .filter((m) => m.isNotable)
+    .map((m) => `${m.ply}:${m.label}`);
+
+  const system =
+    locale === 'pt-BR'
+      ? `Você é um Mestre e Treinador de Xadrez ${toneDesc}.
+Sua tarefa é fazer uma REVISÃO HOLÍSTICA DA PARTIDA INTEIRA em português do Brasil, conectando abertura, meio-jogo, final, pontos de virada e referências educativas.
+REGRAS RÍGIDAS:
+1. Use EXCLUSIVAMENTE as avaliações, melhores lances, categorias e fases fornecidos pelo Stockfish no prompt. Nunca altere uma classificação nem invente lances que não foram fornecidos.
+2. Em "moveNotes", comente TODOS os lances listados em NOTABLE_PLIES_TO_COMMENT, explicando cada lance DENTRO do contexto da partida inteira (ex.: relação com erros anteriores, segurança do rei, desvio da abertura ou impacto no final).
+3. Em "references.techniques" e "references.historicalGames", priorize usar os itens fornecidos em CURATED_VERIFIED_REFERENCES preservando exatamente seus campos "id". Se quiser adicionar algum conceito ou partida histórica extra, OMITA o campo "id".
+4. Não invente anos, torneios ou placares incertos para partidas extras.
+5. Responda APENAS com JSON válido (sem texto antes/depois) seguindo exatamente o esquema abaixo:
+{
+  "headline": "string curta de impacto",
+  "characterTags": ["até 4 tags curtas"],
+  "executiveSummary": "2 a 4 frases narrando o arco completo da partida",
+  "whiteAssessment": { "summary": "...", "strength": "...", "weakness": "..." },
+  "blackAssessment": { "summary": "...", "strength": "...", "weakness": "..." },
+  "phases": [{ "phase": "opening|middlegame|endgame", "verdict": "curto", "narrative": "...", "keyLesson": "..." }],
+  "decisiveMoments": [{ "ply": 1, "type": "opening_deviation|turning_point|decisive_blunder|missed_win|brilliant_moment|endgame_collapse", "title": "...", "impact": "...", "betterIdea": "..." }],
+  "moveNotes": [{ "ply": 1, "contextNote": "análise contextual do lance", "connectionToGame": "como conecta com o restante da partida" }],
+  "references": {
+    "openingNote": "análise da abertura e desvio ocorrido",
+    "techniques": [{ "id": "opcional_se_curado", "name": "...", "explanation": "...", "relatedPlies": [1] }],
+    "historicalGames": [{ "id": "opcional_se_curado", "title": "...", "meta": "...", "connection": "...", "takeaway": "..." }]
+  },
+  "studyPlan": [{ "title": "...", "reason": "...", "focusArea": "opening|middlegame|endgame|tactics|calculation" }]
+}`
+      : `You are a Chess Master and Coach with a ${toneDesc} tone.
+Produce a HOLISTIC FULL-GAME REVIEW in English connecting opening, middlegame, endgame, turning points, and educational references.
+STRICT RULES:
+1. Rely EXCLUSIVELY on the Stockfish evaluations, best moves, categories, and phase metrics provided. Never override classifications or fabricate engine lines.
+2. In "moveNotes", cover ALL plies listed in NOTABLE_PLIES_TO_COMMENT, framing each move inside the arc of the whole game (prior mistakes, king safety, opening deviation, or endgame impact).
+3. In "references.techniques" and "references.historicalGames", prioritize items from CURATED_VERIFIED_REFERENCES keeping their exact "id". For any extra suggestion NOT in the curated list, OMIT the "id" field.
+4. Never fabricate years, events, or results for unverified historical games.
+5. Reply ONLY with valid JSON matching this schema:
+{
+  "headline": "short impactful headline",
+  "characterTags": ["up to 4 short tags"],
+  "executiveSummary": "2-4 sentences summarizing the full game arc",
+  "whiteAssessment": { "summary": "...", "strength": "...", "weakness": "..." },
+  "blackAssessment": { "summary": "...", "strength": "...", "weakness": "..." },
+  "phases": [{ "phase": "opening|middlegame|endgame", "verdict": "short", "narrative": "...", "keyLesson": "..." }],
+  "decisiveMoments": [{ "ply": 1, "type": "opening_deviation|turning_point|decisive_blunder|missed_win|brilliant_moment|endgame_collapse", "title": "...", "impact": "...", "betterIdea": "..." }],
+  "moveNotes": [{ "ply": 1, "contextNote": "contextual commentary", "connectionToGame": "how it links to the rest of the game" }],
+  "references": {
+    "openingNote": "how the opening and deviation shaped the game",
+    "techniques": [{ "id": "optional_if_curated", "name": "...", "explanation": "...", "relatedPlies": [1] }],
+    "historicalGames": [{ "id": "optional_if_curated", "title": "...", "meta": "...", "connection": "...", "takeaway": "..." }]
+  },
+  "studyPlan": [{ "title": "...", "reason": "...", "focusArea": "opening|middlegame|endgame|tactics|calculation" }]
+}`;
+
+  const digestBlock = formatHolisticDigestForPrompt(digest, locale, {
+    includeAllMoves: true,
+    maxMovesChars: 16000,
+  });
+  const refsBlock = formatReferencesForPrompt(matchedRefs, locale);
+
+  const user = [
+    digestBlock,
+    '',
+    `NOTABLE_PLIES_TO_COMMENT: ${notableMoves.length > 0 ? notableMoves.join(', ') : 'none'}`,
+    '',
+    refsBlock,
+  ].join('\n');
+
+  return { system, user };
+}
+
+function escapeControlCharsInsideJsonStrings(input: string): string {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i]!;
+    if (inString) {
+      if (escaped) {
+        out += ch;
+        escaped = false;
+      } else if (ch === '\\') {
+        out += ch;
+        escaped = true;
+      } else if (ch === '"') {
+        out += ch;
+        inString = false;
+      } else if (ch === '\n') {
+        out += '\\n';
+      } else if (ch === '\r') {
+        out += '\\r';
+      } else if (ch === '\t') {
+        out += '\\t';
+      } else {
+        out += ch;
       }
-      throw err;
+    } else {
+      if (ch === '"') {
+        inString = true;
+      }
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function closeTruncatedJson(input: string): string {
+  let inString = false;
+  let escaped = false;
+  const stack: Array<'}' | ']'> = [];
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i]!;
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{') {
+      stack.push('}');
+    } else if (ch === '[') {
+      stack.push(']');
+    } else if ((ch === '}' || ch === ']') && stack[stack.length - 1] === ch) {
+      stack.pop();
+    }
+  }
+  let repaired = input;
+  if (inString) {
+    repaired += '"';
+  }
+  repaired = repaired.replace(/,\s*$/, '');
+  while (stack.length > 0) {
+    repaired = repaired.replace(/,\s*$/, '');
+    repaired += stack.pop();
+  }
+  return repaired;
+}
+
+function extractJsonObject(raw: string): Record<string, unknown> | null {
+  const cleaned = raw.replace(/^\uFEFF/, '').trim();
+  const fencedClosed = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const fencedOpen = !fencedClosed ? cleaned.match(/```(?:json)?\s*([\s\S]*)$/i) : null;
+  const candidate = (fencedClosed?.[1] ?? fencedOpen?.[1] ?? cleaned).trim();
+
+  const tryParse = (text: string): Record<string, unknown> | null => {
+    try {
+      const parsed = JSON.parse(text) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+      return null;
+    } catch {
+      return null;
     }
   };
 
-  if (config.provider === 'gemini') {
-    return tryDirectThenProxyOnCors(async () => {
-      const endpoint = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(config.apiKey.trim())}`;
-      const baseGenerationConfig: Record<string, unknown> = {
-        temperature: 0.3,
-        // Keep generous maxOutputTokens across all Gemini models so internal thinking never triggers MAX_TOKENS.
-        maxOutputTokens: 8192,
-      };
+  const direct = tryParse(candidate);
+  if (direct) return direct;
 
-      const generationConfigWithThinking: Record<string, unknown> = { ...baseGenerationConfig };
-      let hasThinkingConfig = false;
-      if (effort !== 'auto') {
-        if (isGemini25ThinkingModel(model)) {
-          const budgetMap: Record<Exclude<ReasoningEffort, 'auto'>, number> = {
-            low: 256,
-            medium: 1024,
-            high: 2048,
-          };
-          generationConfigWithThinking.thinkingConfig = { thinkingBudget: budgetMap[effort] };
-          hasThinkingConfig = true;
-        } else if (isGeminiNextGenThinkingModel(model)) {
-          generationConfigWithThinking.thinkingConfig = {
-            thinkingLevel: effort.toUpperCase(),
-          };
-          hasThinkingConfig = true;
-        }
-      }
+  const firstBrace = candidate.indexOf('{');
+  const sliced = firstBrace >= 0 ? candidate.slice(firstBrace) : candidate;
+  const lastBrace = sliced.lastIndexOf('}');
+  if (lastBrace > 0) {
+    const exactSpan = tryParse(sliced.slice(0, lastBrace + 1));
+    if (exactSpan) return exactSpan;
+  }
 
-      const sendGemini = (genConfig: Record<string, unknown>) =>
-        fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal,
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: system }] },
-            contents: [{ role: 'user', parts: [{ text: user }] }],
-            generationConfig: genConfig,
-          }),
+  // Repair common LLM JSON glitches: unescaped newlines, trailing commas, or truncated closing braces.
+  const normalized = escapeControlCharsInsideJsonStrings(
+    (lastBrace > 0 ? sliced.slice(0, lastBrace + 1) : sliced).replace(/,\s*([}\]])/g, '$1'),
+  );
+  const repairedSpan = tryParse(normalized);
+  if (repairedSpan) return repairedSpan;
+
+  const closedFull = closeTruncatedJson(
+    escapeControlCharsInsideJsonStrings(sliced).replace(/,\s*([}\]])/g, '$1'),
+  );
+  return tryParse(closedFull);
+}
+
+function looksLikeRawJson(text: string): boolean {
+  const t = text.trim();
+  return (
+    t.startsWith('{') ||
+    t.startsWith('[') ||
+    t.startsWith('```json') ||
+    /"(mainLine|executiveSummary|whitePlans|blackPlans|overview)"\s*:/.test(t)
+  );
+}
+
+function extractJsonStringField(raw: string, field: string): string | null {
+  const regex = new RegExp(`"${field}"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)"`);
+  const match = raw.match(regex);
+  if (!match?.[1]) return null;
+  try {
+    return JSON.parse(`"${match[1]}"`) as string;
+  } catch {
+    return match[1].replace(/\\n/g, '\n').replace(/\\"/g, '"').trim();
+  }
+}
+
+function asNonEmptyString(val: unknown, fallback = ''): string {
+  return typeof val === 'string' && val.trim().length > 0 ? val.trim() : fallback;
+}
+
+function asValidPly(val: unknown, totalPlies: number): number | null {
+  const num = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(num)) return null;
+  const rounded = Math.round(num);
+  if (rounded < 1 || rounded > totalPlies) return null;
+  return rounded;
+}
+
+function buildFallbackCuratedReferences(
+  matchedRefs: MatchedGameReferences,
+  locale: 'pt-BR' | 'en',
+): HolisticAiReport['references'] {
+  return {
+    openingNote: matchedRefs.openingPlan
+      ? locale === 'pt-BR'
+        ? `${matchedRefs.openingPlan.familyNamePt}: ${matchedRefs.openingPlan.whitePlanPt}`
+        : `${matchedRefs.openingPlan.familyNameEn}: ${matchedRefs.openingPlan.whitePlanEn}`
+      : undefined,
+    techniques: matchedRefs.techniques.map((t) => ({
+      id: t.ref.id,
+      name: locale === 'pt-BR' ? t.ref.namePt : t.ref.nameEn,
+      explanation: locale === 'pt-BR' ? t.ref.summaryPt : t.ref.summaryEn,
+      relatedPlies: t.relatedPlies,
+      source: 'curated' as const,
+    })),
+    historicalGames: matchedRefs.historicalGames.map((g) => ({
+      id: g.id,
+      title: `${g.white} vs ${g.black}`,
+      meta: `${g.year} · ${g.event} · ${g.eco} ${g.openingName} (${g.result})`,
+      connection: locale === 'pt-BR' ? g.connectionPt : g.connectionEn,
+      takeaway: locale === 'pt-BR' ? g.lessonPt : g.lessonEn,
+      source: 'curated' as const,
+    })),
+  };
+}
+
+/**
+ * Safely parses and normalizes a raw holistic AI JSON response, enforcing valid ply ranges
+ * and distinguishing curated verified references from AI-suggested extras.
+ */
+export function parseHolisticAiReport(
+  rawText: string,
+  digest: HolisticGameDigest,
+  matchedRefs: MatchedGameReferences,
+  locale: 'pt-BR' | 'en',
+): HolisticAiReport {
+  const curatedFallback = buildFallbackCuratedReferences(matchedRefs, locale);
+  const parsed = extractJsonObject(rawText);
+
+  if (!parsed) {
+    const safeSummary = looksLikeRawJson(rawText)
+      ? (extractJsonStringField(rawText, 'executiveSummary') ??
+          (locale === 'pt-BR'
+            ? 'A resposta da IA veio em JSON incompleto. Tente regerar (ou reduza o esforço de raciocínio / troque o modelo).'
+            : 'The AI response returned incomplete JSON. Try regenerating (or lower reasoning effort / switch models).'))
+      : rawText.trim();
+    return {
+      headline:
+        (looksLikeRawJson(rawText) ? extractJsonStringField(rawText, 'headline') : null) ??
+        (locale === 'pt-BR'
+          ? 'Resumo holístico da partida'
+          : 'Holistic Game Review'),
+      characterTags: [],
+      executiveSummary: safeSummary,
+      whiteAssessment: {
+        summary: `${digest.whiteName}: ${digest.accuracyWhite}%`,
+        strength: '',
+        weakness: '',
+      },
+      blackAssessment: {
+        summary: `${digest.blackName}: ${digest.accuracyBlack}%`,
+        strength: '',
+        weakness: '',
+      },
+      phases: [],
+      decisiveMoments: [],
+      moveNotes: [],
+      references: curatedFallback,
+      studyPlan: [],
+    };
+  }
+
+  const readAssessment = (raw: unknown, fallbackName: string, acc: number): HolisticPlayerAssessment => {
+    const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+    return {
+      summary: asNonEmptyString(obj.summary, `${fallbackName}: ${acc}%`),
+      strength: asNonEmptyString(obj.strength),
+      weakness: asNonEmptyString(obj.weakness),
+    };
+  };
+
+  const phasesRaw = Array.isArray(parsed.phases) ? parsed.phases : [];
+  const presentPhases = new Set(digest.phases.map((p) => p.phase));
+  const phases: HolisticPhaseReview[] = [];
+  for (const item of phasesRaw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const phase = obj.phase as GamePhase;
+    if (!VALID_PHASES.has(phase) || !presentPhases.has(phase)) continue;
+    if (phases.some((p) => p.phase === phase)) continue;
+    phases.push({
+      phase,
+      verdict: asNonEmptyString(obj.verdict),
+      narrative: asNonEmptyString(obj.narrative),
+      keyLesson: asNonEmptyString(obj.keyLesson),
+    });
+  }
+
+  const momentsRaw = Array.isArray(parsed.decisiveMoments) ? parsed.decisiveMoments : [];
+  const decisiveMoments: HolisticDecisiveMoment[] = [];
+  const seenMomentPlies = new Set<number>();
+  for (const item of momentsRaw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const ply = asValidPly(obj.ply, digest.totalPlies);
+    if (!ply || seenMomentPlies.has(ply)) continue;
+    seenMomentPlies.add(ply);
+    const typeRaw = obj.type as DecisiveMomentType;
+    decisiveMoments.push({
+      ply,
+      type: VALID_DECISIVE_TYPES.has(typeRaw) ? typeRaw : 'turning_point',
+      title: asNonEmptyString(obj.title),
+      impact: asNonEmptyString(obj.impact),
+      betterIdea: asNonEmptyString(obj.betterIdea) || undefined,
+    });
+  }
+  decisiveMoments.sort((a, b) => a.ply - b.ply);
+
+  const notesRaw = Array.isArray(parsed.moveNotes) ? parsed.moveNotes : [];
+  const moveNotes: HolisticMoveNote[] = [];
+  const seenNotePlies = new Set<number>();
+  for (const item of notesRaw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const ply = asValidPly(obj.ply, digest.totalPlies);
+    const contextNote = asNonEmptyString(obj.contextNote);
+    if (!ply || !contextNote || seenNotePlies.has(ply)) continue;
+    seenNotePlies.add(ply);
+    moveNotes.push({
+      ply,
+      contextNote,
+      connectionToGame: asNonEmptyString(obj.connectionToGame) || undefined,
+    });
+  }
+  moveNotes.sort((a, b) => a.ply - b.ply);
+
+  // Merge references: trust curated IDs and label everything else clearly as 'ai'
+  const rawRefs = (
+    parsed.references && typeof parsed.references === 'object' ? parsed.references : {}
+  ) as Record<string, unknown>;
+  const curatedTechMap = new Map(matchedRefs.techniques.map((t) => [t.ref.id, t]));
+  const curatedGameMap = new Map(matchedRefs.historicalGames.map((g) => [g.id, g]));
+
+  const techniques: HolisticTechniqueItem[] = [];
+  const includedTechIds = new Set<string>();
+  if (Array.isArray(rawRefs.techniques)) {
+    for (const item of rawRefs.techniques) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Record<string, unknown>;
+      const id = asNonEmptyString(obj.id) || undefined;
+      const curated = id ? curatedTechMap.get(id) : undefined;
+      const relatedPlies = Array.isArray(obj.relatedPlies)
+        ? obj.relatedPlies
+            .map((p) => asValidPly(p, digest.totalPlies))
+            .filter((p): p is number => p !== null)
+            .slice(0, 6)
+        : (curated?.relatedPlies ?? []);
+
+      if (curated) {
+        if (includedTechIds.has(curated.ref.id)) continue;
+        includedTechIds.add(curated.ref.id);
+        techniques.push({
+          id: curated.ref.id,
+          name: locale === 'pt-BR' ? curated.ref.namePt : curated.ref.nameEn,
+          explanation: asNonEmptyString(
+            obj.explanation,
+            locale === 'pt-BR' ? curated.ref.summaryPt : curated.ref.summaryEn,
+          ),
+          relatedPlies: relatedPlies.length > 0 ? relatedPlies : curated.relatedPlies,
+          source: 'curated',
         });
-
-      let res = await sendGemini(generationConfigWithThinking);
-      if (res.status === 400 && hasThinkingConfig) {
-        // Fallback cleanly if a specific Gemini variant rejects thinkingConfig
-        res = await sendGemini(baseGenerationConfig);
+      } else {
+        const name = asNonEmptyString(obj.name);
+        const explanation = asNonEmptyString(obj.explanation);
+        if (!name || !explanation) continue;
+        techniques.push({
+          name,
+          explanation,
+          relatedPlies,
+          source: 'ai',
+        });
       }
-
-      if (!res.ok) {
-        let errDetail = `Gemini error ${res.status}`;
-        try {
-          const errJson = (await res.json()) as { error?: { message?: string } };
-          if (errJson?.error?.message) {
-            errDetail = `Gemini ${res.status}: ${errJson.error.message.slice(0, 140)}`;
-          }
-        } catch {
-          // ignore non-JSON body
-        }
-        throw new Error(errDetail);
-      }
-      const data = (await res.json()) as {
-        candidates?: Array<{
-          finishReason?: string;
-          content?: { parts?: Array<{ text?: string; thought?: boolean }> };
-        }>;
-        promptFeedback?: { blockReason?: string };
-      };
-      const candidate = data.candidates?.[0];
-      const parts = candidate?.content?.parts ?? [];
-      const text =
-        parts
-          .filter((p) => !p.thought && typeof p.text === 'string')
-          .map((p) => p.text)
-          .join('')
-          .trim() || parts.find((p) => typeof p.text === 'string' && p.text.trim())?.text?.trim();
-      if (!text) {
-        const reason = candidate?.finishReason ?? data.promptFeedback?.blockReason ?? 'NO_TEXT';
-        throw new Error(`Empty Gemini response (${reason})`);
-      }
-      return { text, model, provider: config.provider, engineEval, generatedByAi: true };
-    });
+    }
+  }
+  for (const fallbackTech of curatedFallback.techniques) {
+    if (fallbackTech.id && !includedTechIds.has(fallbackTech.id)) {
+      techniques.push(fallbackTech);
+    }
   }
 
-  if (config.provider === 'anthropic') {
-    return tryDirectThenProxyOnCors(async () => {
-      const useThinking = effort !== 'auto' && isAnthropicThinkingModel(model);
-      const budgetMap: Record<Exclude<ReasoningEffort, 'auto'>, number> = {
-        low: 1024,
-        medium: 2048,
-        high: 4096,
-      };
-      const anthropicBody: Record<string, unknown> = {
-        model,
-        max_tokens: useThinking
-          ? budgetMap[effort as Exclude<ReasoningEffort, 'auto'>] + 400
-          : 350,
-        system,
-        messages: [{ role: 'user', content: user }],
-      };
-      if (useThinking) {
-        anthropicBody.thinking = {
-          type: 'enabled',
-          budget_tokens: budgetMap[effort as Exclude<ReasoningEffort, 'auto'>],
-        };
+  const historicalGames: HolisticHistoricalGameItem[] = [];
+  const includedGameIds = new Set<string>();
+  if (Array.isArray(rawRefs.historicalGames)) {
+    for (const item of rawRefs.historicalGames) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Record<string, unknown>;
+      const id = asNonEmptyString(obj.id) || undefined;
+      const curated = id ? curatedGameMap.get(id) : undefined;
+      if (curated) {
+        if (includedGameIds.has(curated.id)) continue;
+        includedGameIds.add(curated.id);
+        historicalGames.push({
+          id: curated.id,
+          title: `${curated.white} vs ${curated.black}`,
+          meta: `${curated.year} · ${curated.event} · ${curated.eco} ${curated.openingName} (${curated.result})`,
+          connection: asNonEmptyString(
+            obj.connection,
+            locale === 'pt-BR' ? curated.connectionPt : curated.connectionEn,
+          ),
+          takeaway: asNonEmptyString(
+            obj.takeaway,
+            locale === 'pt-BR' ? curated.lessonPt : curated.lessonEn,
+          ),
+          source: 'curated',
+        });
+      } else {
+        const title = asNonEmptyString(obj.title);
+        const connection = asNonEmptyString(obj.connection);
+        if (!title || !connection) continue;
+        historicalGames.push({
+          title,
+          meta: asNonEmptyString(obj.meta),
+          connection,
+          takeaway: asNonEmptyString(obj.takeaway),
+          source: 'ai',
+        });
       }
+    }
+  }
+  for (const fallbackGame of curatedFallback.historicalGames) {
+    if (fallbackGame.id && !includedGameIds.has(fallbackGame.id)) {
+      historicalGames.push(fallbackGame);
+    }
+  }
 
-      const res = await fetch(`${baseUrl}/messages`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': config.apiKey.trim(),
-          'anthropic-version': '2023-06-01',
-          'anthropic-dangerous-direct-browser-access': 'true',
-        },
-        signal,
-        body: JSON.stringify(anthropicBody),
+  const studyPlan: HolisticStudyPlanItem[] = [];
+  if (Array.isArray(parsed.studyPlan)) {
+    for (const item of parsed.studyPlan.slice(0, 4)) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Record<string, unknown>;
+      const title = asNonEmptyString(obj.title);
+      const reason = asNonEmptyString(obj.reason);
+      if (!title || !reason) continue;
+      const focusRaw = obj.focusArea as HolisticStudyPlanItem['focusArea'];
+      studyPlan.push({
+        title,
+        reason,
+        focusArea: VALID_FOCUS_AREAS.has(focusRaw) ? focusRaw : 'tactics',
       });
-      if (!res.ok) {
-        throw new Error(`Anthropic error ${res.status}`);
-      }
-      const data = (await res.json()) as {
-        content?: Array<{ type?: string; text?: string }>;
-      };
-      const text = data.content?.find((c) => c.type === 'text')?.text?.trim();
-      if (!text) {
-        throw new Error('Empty Anthropic response');
-      }
-      return { text, model, provider: config.provider, engineEval, generatedByAi: true };
-    });
+    }
   }
 
-  // OpenAI, Groq, OpenRouter, OpenAI OAuth, or custom OpenAI-compatible (Ollama / LM Studio)
-  return tryDirectThenProxyOnCors(async () => {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
-    if (config.apiKey.trim()) {
-      headers.Authorization = `Bearer ${config.apiKey.trim()}`;
-    }
-    if (config.provider === 'openrouter') {
-      headers['HTTP-Referer'] =
-        typeof window !== 'undefined' ? window.location.origin : 'https://chess-review.local';
-      headers['X-Title'] = 'Chess Review Game';
-    }
+  const characterTags = Array.isArray(parsed.characterTags)
+    ? parsed.characterTags
+        .map((t) => asNonEmptyString(t))
+        .filter(Boolean)
+        .slice(0, 5)
+    : [];
 
-    const reasoningModel = isOpenAiReasoningModel(model);
-    const requestPayload: Record<string, unknown> = {
-      model,
-      messages: [
-        { role: 'system', content: system },
-        { role: 'user', content: user },
-      ],
-    };
+  return {
+    headline: asNonEmptyString(
+      parsed.headline,
+      locale === 'pt-BR' ? 'Revisão holística da partida' : 'Holistic Game Review',
+    ),
+    characterTags,
+    executiveSummary: asNonEmptyString(parsed.executiveSummary),
+    whiteAssessment: readAssessment(parsed.whiteAssessment, digest.whiteName, digest.accuracyWhite),
+    blackAssessment: readAssessment(parsed.blackAssessment, digest.blackName, digest.accuracyBlack),
+    phases,
+    decisiveMoments,
+    moveNotes,
+    references: {
+      openingNote: asNonEmptyString(rawRefs.openingNote) || curatedFallback.openingNote,
+      techniques: techniques.slice(0, 8),
+      historicalGames: historicalGames.slice(0, 5),
+    },
+    studyPlan,
+  };
+}
 
-    if (reasoningModel) {
-      requestPayload.max_completion_tokens = 900;
-      if (effort !== 'auto') {
-        requestPayload.reasoning_effort = effort;
-      }
-    } else {
-      requestPayload.temperature = 0.3;
-      requestPayload.max_tokens = 350;
-      if (config.provider === 'openrouter' && effort !== 'auto') {
-        requestPayload.reasoning = { effort };
-      }
-    }
-
-    const res = await fetch(`${baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers,
-      signal,
-      body: JSON.stringify(requestPayload),
-    });
-    if (!res.ok) {
-      throw new Error(`OpenAI-compatible error ${res.status}`);
-    }
-    const data = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    const text = data.choices?.[0]?.message?.content?.trim();
-    if (!text) {
-      throw new Error('Empty AI response');
-    }
-
-    return { text, model, provider: config.provider, engineEval, generatedByAi: true };
+/**
+ * Generates a full holistic AI review. In `'full'` coverage mode, follows the main synthesis
+ * with batched contextual notes covering every remaining move in the game.
+ */
+export async function generateHolisticGameReview(
+  digest: HolisticGameDigest,
+  matchedRefs: MatchedGameReferences,
+  config: AiCoachConfig,
+  options: {
+    locale: 'pt-BR' | 'en';
+    coverageMode: HolisticCoverageMode;
+    onProgress?: (progress: HolisticProgressEvent) => void;
+    signal?: AbortSignal;
+  },
+): Promise<{ report: HolisticAiReport; model: string; provider: AiProvider }> {
+  const { locale, coverageMode, onProgress, signal } = options;
+  const { system, user } = buildHolisticGamePrompt(digest, matchedRefs, {
+    locale,
+    tone: config.tone,
   });
+
+  onProgress?.({ stage: 'main', done: 0, total: 1 });
+  const mainResult = await callAiProvider(
+    {
+      system,
+      user,
+      engineEval: digest.result,
+      maxTokens: 4096,
+      temperature: 0.3,
+      responseFormat: 'json',
+      signal,
+    },
+    config,
+  );
+
+  const report = parseHolisticAiReport(mainResult.text, digest, matchedRefs, locale);
+  onProgress?.({ stage: 'main', done: 1, total: 1 });
+
+  if (coverageMode === 'full' && !signal?.aborted) {
+    const existingPlies = new Set(report.moveNotes.map((n) => n.ply));
+    const missingMoves = digest.moves.filter((m) => !existingPlies.has(m.ply));
+    const batchSize = 20;
+    const totalBatches = Math.ceil(missingMoves.length / batchSize);
+
+    for (let i = 0; i < totalBatches; i += 1) {
+      if (signal?.aborted) break;
+      const chunk = missingMoves.slice(i * batchSize, (i + 1) * batchSize);
+      onProgress?.({ stage: 'batch', done: i, total: totalBatches });
+
+      const batchSystem =
+        locale === 'pt-BR'
+          ? `Você é um Coach de Xadrez. Com base no resumo geral da partida, escreva uma nota curta e contextual (1 frase) para cada lance solicitado, conectando-o à fase e ao plano do jogo. Responda APENAS em JSON: { "moveNotes": [{ "ply": 1, "contextNote": "...", "connectionToGame": "..." }] }`
+          : `You are a Chess Coach. Using the game summary, write a short contextual note (1 sentence) for each requested move connecting it to the phase and game plan. Reply ONLY in JSON: { "moveNotes": [{ "ply": 1, "contextNote": "...", "connectionToGame": "..." }] }`;
+
+      const chunkLines = chunk
+        .map(
+          (m) =>
+            `p${m.ply} ${m.label} [${m.phase}/${m.category}] ${m.evalBefore}->${m.evalAfter}${m.bestMoveSan ? ` best=${m.bestMoveSan}` : ''}`,
+        )
+        .join('\n');
+
+      const batchUser = [
+        `HEADLINE: ${report.headline}`,
+        `SUMMARY: ${report.executiveSummary}`,
+        digest.opening ? `OPENING: ${digest.opening.eco} ${digest.opening.name}` : '',
+        `ENDGAME_TYPE: ${digest.endgameType}`,
+        '',
+        'MOVES_TO_COMMENT:',
+        chunkLines,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const batchRes = await callAiProvider(
+        {
+          system: batchSystem,
+          user: batchUser,
+          engineEval: digest.result,
+          maxTokens: 2048,
+          temperature: 0.25,
+          responseFormat: 'json',
+          signal,
+        },
+        config,
+      );
+
+      const batchJson = extractJsonObject(batchRes.text);
+      const batchNotes = Array.isArray(batchJson?.moveNotes) ? batchJson.moveNotes : [];
+      for (const item of batchNotes) {
+        if (!item || typeof item !== 'object') continue;
+        const obj = item as Record<string, unknown>;
+        const ply = asValidPly(obj.ply, digest.totalPlies);
+        const contextNote = asNonEmptyString(obj.contextNote);
+        if (!ply || !contextNote || existingPlies.has(ply)) continue;
+        existingPlies.add(ply);
+        report.moveNotes.push({
+          ply,
+          contextNote,
+          connectionToGame: asNonEmptyString(obj.connectionToGame) || undefined,
+        });
+      }
+      onProgress?.({ stage: 'batch', done: i + 1, total: totalBatches });
+    }
+
+    report.moveNotes.sort((a, b) => a.ply - b.ply);
+  }
+
+  return {
+    report,
+    model: mainResult.model,
+    provider: mainResult.provider,
+  };
+}
+
+/**
+ * Explains a single move or answers a free-form question using the WHOLE game digest
+ * and optional generated holistic summary as context (plus Stockfish candidate verification).
+ */
+export async function explainMoveInGameContext(
+  params: {
+    digest: HolisticGameDigest;
+    targetMove?: CompactMoveDigest | null;
+    reportSummary?: string;
+    locale: 'pt-BR' | 'en';
+    tone: CoachTone;
+    question?: string;
+    candidateVerification?: {
+      candidateSan: string;
+      candidateEval: string;
+      candidateLineSan: string[];
+    };
+  },
+  config: AiCoachConfig,
+  signal?: AbortSignal,
+): Promise<AiExplanationResult> {
+  const { digest, targetMove, reportSummary, locale, tone, question, candidateVerification } = params;
+
+  const system =
+    locale === 'pt-BR'
+      ? `Você é um Coach de Xadrez ${tone === 'casual' ? 'descontraído e claro' : 'didático e objetivo'}. Responda considerando TODO o contexto da partida (abertura, meio-jogo, final e pontos decisivos). Use apenas os dados do Stockfish fornecidos e nunca invente variantes. Responda em 2 a 4 frases diretas.`
+      : `You are a ${tone === 'casual' ? 'friendly, clear' : 'didactic, concise'} Chess Coach. Answer using the ENTIRE game context (opening, middlegame, endgame, and decisive moments). Rely only on the provided Stockfish data and never fabricate lines. Reply in 2 to 4 concise sentences.`;
+
+  const lines: string[] = [
+    formatHolisticDigestForPrompt(digest, locale, { includeAllMoves: true, maxMovesChars: 9000 }),
+  ];
+
+  if (reportSummary) {
+    lines.push('', `HOLISTIC_SUMMARY: ${reportSummary}`);
+  }
+  if (targetMove) {
+    lines.push(
+      '',
+      `FOCUS_MOVE: ply=${targetMove.ply} ${targetMove.label} [${targetMove.phase}/${targetMove.category}] eval ${targetMove.evalBefore}->${targetMove.evalAfter} (winLoss=${targetMove.winLoss}%) best=${targetMove.bestMoveSan ?? '—'} pv=${targetMove.pvSan.join(' ') || '—'} facts=${targetMove.tacticalFacts.join(',') || 'none'}`,
+    );
+  }
+  if (candidateVerification) {
+    lines.push(
+      `USER_CANDIDATE_VERIFIED_BY_STOCKFISH: ${candidateVerification.candidateSan} -> eval ${candidateVerification.candidateEval}, line: ${candidateVerification.candidateLineSan.join(' ') || '—'}`,
+    );
+  }
+  if (question) {
+    lines.push(`USER_QUESTION: ${question}`);
+  }
+
+  return callAiProvider(
+    {
+      system,
+      user: lines.join('\n'),
+      engineEval: targetMove?.evalAfter ?? digest.result,
+      maxTokens: 700,
+      temperature: 0.3,
+      responseFormat: 'text',
+      signal,
+    },
+    config,
+  );
+}
+
+/**
+ * Exports a holistic AI report as readable Markdown for sharing or study notes.
+ */
+export function formatHolisticReportAsMarkdown(
+  report: HolisticAiReport,
+  digest: HolisticGameDigest,
+  locale: 'pt-BR' | 'en',
+): string {
+  const isPt = locale === 'pt-BR';
+  const lines: string[] = [
+    `# ${report.headline}`,
+    `**${digest.whiteName} vs ${digest.blackName}** · ${digest.result} · Stockfish D${digest.depth}`,
+    '',
+    report.executiveSummary,
+  ];
+
+  if (report.phases.length > 0) {
+    lines.push('', isPt ? '## Diagnóstico por Fase' : '## Phase Breakdown');
+    for (const p of report.phases) {
+      lines.push(`### ${p.phase.toUpperCase()} — ${p.verdict}`, p.narrative);
+      if (p.keyLesson) lines.push(`- *${p.keyLesson}*`);
+    }
+  }
+
+  if (report.decisiveMoments.length > 0) {
+    lines.push('', isPt ? '## Momentos Decisivos' : '## Decisive Moments');
+    for (const dm of report.decisiveMoments) {
+      const m = digest.moves.find((entry) => entry.ply === dm.ply);
+      lines.push(`- **${m?.label ?? `Ply ${dm.ply}`}** — ${dm.title}: ${dm.impact}`);
+    }
+  }
+
+  if (report.references.historicalGames.length > 0) {
+    lines.push('', isPt ? '## Partidas Históricas de Referência' : '## Historical Reference Games');
+    for (const g of report.references.historicalGames) {
+      const tag = g.source === 'curated' ? (isPt ? 'Verificada' : 'Verified') : 'AI';
+      lines.push(`- **${g.title}** (${g.meta}) [${tag}] — ${g.connection}`);
+    }
+  }
+
+  if (report.studyPlan.length > 0) {
+    lines.push('', isPt ? '## Plano de Estudo' : '## Study Plan');
+    for (const s of report.studyPlan) {
+      lines.push(`- **${s.title}**: ${s.reason}`);
+    }
+  }
+
+  return lines.join('\n');
+}
+
+// ---------------------------------------------------------------------------
+// Interactive Study Lab (AI-Generated Lessons & Live Position Coaching)
+// ---------------------------------------------------------------------------
+
+export interface GenerateStudyLessonParams {
+  topic: string;
+  perspective: StudyPerspective;
+  length: StudyLength;
+  startingFen?: string;
+  moveHistorySan?: string[];
+  gameContextSummary?: string;
+  locale: 'pt-BR' | 'en';
+  tone: CoachTone;
+}
+
+/**
+ * Builds a grounded prompt asking the AI for a structured interactive chess study lesson.
+ * All moves are requested strictly in standard English SAN so `chess.js` can validate them reliably.
+ */
+export function buildStudyLessonPrompt(params: GenerateStudyLessonParams): {
+  system: string;
+  user: string;
+} {
+  const {
+    topic,
+    perspective,
+    length,
+    startingFen = INITIAL_FEN,
+    moveHistorySan,
+    gameContextSummary,
+    locale,
+    tone,
+  } = params;
+  const maxMainMoves = length === 'deep' ? 12 : 8;
+  const minMainMoves = length === 'deep' ? 8 : 6;
+  const perspLabel =
+    perspective === 'w' ? 'White' : perspective === 'b' ? 'Black' : 'both White and Black';
+
+  const system =
+    locale === 'pt-BR'
+      ? `Você é um Mestre e Professor de Xadrez ${tone === 'casual' ? 'didático e descontraído' : 'claro e estruturado'}.
+Crie uma LIÇÃO INTERATIVA DE ESTUDO em JSON válido para ser reproduzida em um tabuleiro real de xadrez.
+REGRAS CRÍTICAS:
+1. TODOS os lances em "san" e "continuationSan" devem estar em notação SAN INGLESA padrão (K, Q, R, B, N, O-O, O-O-O), 100% LEGAIS a partir de "startingFen", sem número de lance.
+2. Toda a prosa ("title", "overview", "comment", "whiteIdea", "blackIdea", "threat", "whitePlans", "blackPlans", "commonMistakes", "suggestedQuestions") deve estar em português do Brasil.
+3. Em "mainLine", gere de ${minMainMoves} a ${maxMainMoves} meios-lances (plies) coerentes e reais, incluindo alternativas importantes ("alternatives") quando houver escolhas relevantes para Brancas ou Pretas.
+4. Destaque planos e possibilidades para AMBOS os lados com foco especial em ${perspLabel}.
+5. Responda APENAS com JSON válido seguindo o esquema:
+{
+  "title": "título curto",
+  "overview": "2 a 3 frases sobre a ideia do tema/abertura",
+  "startingFen": "${startingFen}",
+  "whitePlans": ["até 3 planos práticos das Brancas"],
+  "blackPlans": ["até 3 planos práticos das Pretas"],
+  "commonMistakes": [{ "san": "Nf3", "moveLabel": "2. Nf3", "whyBad": "...", "betterSan": "Bf4" }],
+  "mainLine": [
+    {
+      "san": "d4",
+      "comment": "explicação clara do lance",
+      "whiteIdea": "opcional",
+      "blackIdea": "opcional",
+      "threat": "opcional",
+      "alternatives": [
+        { "label": "ex.: 2...c5 (ativa)", "comment": "por que esta alternativa importa", "san": "c5", "continuationSan": ["e3", "Nc6"] }
+      ]
+    }
+  ],
+  "suggestedQuestions": ["3 perguntas boas para o aluno continuar estudando"]
+}`
+      : `You are a ${tone === 'casual' ? 'friendly, didactic' : 'clear, structured'} Chess Master and Coach.
+Create an INTERACTIVE STUDY LESSON in valid JSON to be replayed on a live chess board.
+CRITICAL RULES:
+1. ALL moves in "san" and "continuationSan" must be strictly legal standard English SAN (K, Q, R, B, N, O-O, O-O-O) starting from "startingFen", with no move numbers.
+2. Write all explanations in English.
+3. Include ${minMainMoves} to ${maxMainMoves} plies in "mainLine", plus relevant "alternatives" showing key responses for both sides.
+4. Cover plans and options for BOTH sides with extra focus on ${perspLabel}.
+5. Reply ONLY with valid JSON matching:
+{
+  "title": "short title",
+  "overview": "2-3 sentences summarizing the concept/opening",
+  "startingFen": "${startingFen}",
+  "whitePlans": ["up to 3 practical plans for White"],
+  "blackPlans": ["up to 3 practical plans for Black"],
+  "commonMistakes": [{ "san": "e3", "moveLabel": "2. e3", "whyBad": "...", "betterSan": "Bf4" }],
+  "mainLine": [
+    {
+      "san": "d4",
+      "comment": "clear explanation",
+      "whiteIdea": "optional",
+      "blackIdea": "optional",
+      "threat": "optional",
+      "alternatives": [
+        { "label": "e.g. 2...c5 (active)", "comment": "why this branch matters", "san": "c5", "continuationSan": ["e3", "Nc6"] }
+      ]
+    }
+  ],
+  "suggestedQuestions": ["3 helpful follow-up questions"]
+}`;
+
+  const userLines = [
+    `TOPIC: ${topic}`,
+    `PERSPECTIVE: ${perspLabel}`,
+    `LENGTH: ${length}`,
+    `STARTING_FEN: ${startingFen}`,
+  ];
+  if (moveHistorySan && moveHistorySan.length > 0) {
+    userLines.push(`PLAYED_SO_FAR: ${moveHistorySan.join(' ')}`);
+  }
+  if (gameContextSummary) {
+    userLines.push(`GAME_CONTEXT: ${gameContextSummary}`);
+  }
+
+  return { system, user: userLines.join('\n') };
+}
+
+/**
+ * Generates an interactive AI study lesson and validates every single move and variation
+ * strictly through `chess.js` so illegal moves can never break the study board.
+ */
+export async function generateStudyLessonWithAi(
+  params: GenerateStudyLessonParams,
+  config: AiCoachConfig,
+  signal?: AbortSignal,
+): Promise<{ lesson: StudyLesson; model: string; provider: AiProvider }> {
+  const { system, user } = buildStudyLessonPrompt(params);
+  const result = await callAiProvider(
+    {
+      system,
+      user,
+      engineEval: '*',
+      maxTokens: params.length === 'deep' ? 6144 : 4096,
+      temperature: 0.3,
+      responseFormat: 'json',
+      signal,
+    },
+    config,
+  );
+
+  const parsed = extractJsonObject(result.text);
+  const fallbackFen = params.startingFen ?? INITIAL_FEN;
+  if (!parsed) {
+    if (looksLikeRawJson(result.text)) {
+      const recoveredOverview = extractJsonStringField(result.text, 'overview');
+      const recoveredTitle = extractJsonStringField(result.text, 'title');
+      if (!recoveredOverview) {
+        throw new Error(
+          params.locale === 'pt-BR'
+            ? 'A resposta da IA veio em JSON inválido ou cortado. Tente gerar novamente.'
+            : 'AI returned invalid or truncated JSON. Please try generating again.',
+        );
+      }
+      const lesson = validateStudyLesson(
+        {
+          id: `ai-study-${Date.now()}`,
+          source: 'ai',
+          title: recoveredTitle ?? params.topic,
+          topic: params.topic,
+          perspective: params.perspective,
+          startingFen: fallbackFen,
+          overview: recoveredOverview,
+          mainLine: [],
+        },
+        fallbackFen,
+      );
+      return { lesson, model: result.model, provider: result.provider };
+    }
+    const lesson = validateStudyLesson(
+      {
+        id: `ai-study-${Date.now()}`,
+        source: 'ai',
+        title: params.topic,
+        topic: params.topic,
+        perspective: params.perspective,
+        startingFen: fallbackFen,
+        overview: result.text.trim(),
+        mainLine: [],
+      },
+      fallbackFen,
+    );
+    return { lesson, model: result.model, provider: result.provider };
+  }
+
+  const rawInput: RawStudyLessonInput = {
+    id: `ai-study-${Date.now()}`,
+    source: 'ai',
+    title: asNonEmptyString(parsed.title, params.topic),
+    topic: params.topic,
+    perspective: params.perspective,
+    startingFen: asNonEmptyString(parsed.startingFen, fallbackFen),
+    overview: asNonEmptyString(parsed.overview),
+    whitePlans: Array.isArray(parsed.whitePlans)
+      ? parsed.whitePlans.filter((x): x is string => typeof x === 'string')
+      : [],
+    blackPlans: Array.isArray(parsed.blackPlans)
+      ? parsed.blackPlans.filter((x): x is string => typeof x === 'string')
+      : [],
+    commonMistakes: Array.isArray(parsed.commonMistakes)
+      ? (parsed.commonMistakes as RawStudyLessonInput['commonMistakes'])
+      : [],
+    mainLine: Array.isArray(parsed.mainLine)
+      ? (parsed.mainLine as RawStudyLessonInput['mainLine'])
+      : [],
+    suggestedQuestions: Array.isArray(parsed.suggestedQuestions)
+      ? parsed.suggestedQuestions.filter((x): x is string => typeof x === 'string')
+      : [],
+  };
+
+  const lesson = validateStudyLesson(rawInput, fallbackFen);
+  return { lesson, model: result.model, provider: result.provider };
+}
+
+/**
+ * Answers a student's question about the exact current position on the study board,
+ * grounded in real FEN, played moves, and optional live Stockfish top lines.
+ */
+export async function askStudyPositionWithAi(
+  params: {
+    topic: string;
+    fen: string;
+    playedMovesSan: string[];
+    perspective: StudyPerspective;
+    question: string;
+    engineLines?: Array<{ evalText: string; pvSan: string[] }>;
+    locale: 'pt-BR' | 'en';
+    tone: CoachTone;
+  },
+  config: AiCoachConfig,
+  signal?: AbortSignal,
+): Promise<AiExplanationResult> {
+  const { topic, fen, playedMovesSan, perspective, question, engineLines, locale, tone } = params;
+  const system =
+    locale === 'pt-BR'
+      ? `Você é um Coach de Xadrez ${tone === 'casual' ? 'didático e descontraído' : 'objetivo e claro'}. Responda à dúvida do aluno com base EXATAMENTE no FEN atual e nas linhas do Stockfish fornecidas. Explique possibilidades concretas para Brancas e Pretas em 2 a 4 frases.`
+      : `You are a ${tone === 'casual' ? 'friendly, didactic' : 'clear, focused'} Chess Coach. Answer the student's question based EXACTLY on the current FEN and provided Stockfish lines. Explain concrete options for White and Black in 2 to 4 sentences.`;
+
+  const lines: string[] = [
+    `STUDY_TOPIC: ${topic}`,
+    `PERSPECTIVE: ${perspective === 'w' ? 'White' : perspective === 'b' ? 'Black' : 'Both sides'}`,
+    `CURRENT_FEN: ${fen}`,
+    `MOVES_SO_FAR: ${playedMovesSan.length > 0 ? playedMovesSan.join(' ') : '(starting position)'}`,
+  ];
+  if (engineLines && engineLines.length > 0) {
+    lines.push('STOCKFISH_TOP_LINES:');
+    for (const l of engineLines) {
+      lines.push(`- (${l.evalText}) ${l.pvSan.join(' ')}`);
+    }
+  }
+  lines.push(`STUDENT_QUESTION: ${question}`);
+
+  return callAiProvider(
+    {
+      system,
+      user: lines.join('\n'),
+      engineEval: engineLines?.[0]?.evalText ?? '*',
+      maxTokens: 700,
+      temperature: 0.3,
+      responseFormat: 'text',
+      signal,
+    },
+    config,
+  );
 }

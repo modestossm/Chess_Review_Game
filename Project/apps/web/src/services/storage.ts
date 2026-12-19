@@ -1,6 +1,12 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { Color, GameOverState, MoveRecord } from '@chess/chess-core';
-import type { BasicGameReview } from '@chess/review-core';
+import type { BasicGameReview, StudyLesson } from '@chess/review-core';
+import type {
+  HolisticCoverageMode,
+  HolisticFollowUpItem,
+  HolisticAiReport,
+  SharedHolisticAiReport,
+} from './aiCoach';
 
 export type StoredGameMode = 'bot' | 'pass-and-play' | 'imported' | 'online';
 
@@ -24,6 +30,7 @@ export interface StoredGame {
   reviewStatus?: 'pending' | 'completed';
   shareId?: string | null;
   isShared?: boolean;
+  sharedAiReport?: SharedHolisticAiReport | null;
 }
 
 export interface CachedAiExplanation {
@@ -32,6 +39,30 @@ export interface CachedAiExplanation {
   model: string;
   provider: string;
   engineEval: string;
+  createdAt: string;
+}
+
+export interface CachedHolisticAiReport {
+  key: string;
+  gameId: string;
+  reviewDepth: number;
+  reviewAnalyzedAt: string;
+  report: HolisticAiReport;
+  followUps: HolisticFollowUpItem[];
+  model: string;
+  provider: string;
+  tone: 'didactic' | 'casual';
+  coverageMode: HolisticCoverageMode;
+  locale: 'pt-BR' | 'en';
+  createdAt: string;
+}
+
+export interface SavedStudyLessonEntry {
+  id: string;
+  lesson: StudyLesson;
+  model?: string;
+  provider?: string;
+  locale: 'pt-BR' | 'en';
   createdAt: string;
 }
 
@@ -45,13 +76,23 @@ interface ChessReviewDb extends DBSchema {
     key: string;
     value: CachedAiExplanation;
   };
+  holisticAiReports: {
+    key: string;
+    value: CachedHolisticAiReport;
+    indexes: { 'by-game': string };
+  };
+  studyLessons: {
+    key: string;
+    value: SavedStudyLessonEntry;
+    indexes: { 'by-created': string };
+  };
 }
 
 let dbPromise: Promise<IDBPDatabase<ChessReviewDb>> | null = null;
 
 function getDb(): Promise<IDBPDatabase<ChessReviewDb>> {
   if (!dbPromise) {
-    dbPromise = openDB<ChessReviewDb>('chess-review-game', 2, {
+    dbPromise = openDB<ChessReviewDb>('chess-review-game', 4, {
       upgrade(db) {
         if (!db.objectStoreNames.contains('games')) {
           const store = db.createObjectStore('games', { keyPath: 'id' });
@@ -59,6 +100,14 @@ function getDb(): Promise<IDBPDatabase<ChessReviewDb>> {
         }
         if (!db.objectStoreNames.contains('aiCache')) {
           db.createObjectStore('aiCache', { keyPath: 'key' });
+        }
+        if (!db.objectStoreNames.contains('holisticAiReports')) {
+          const reports = db.createObjectStore('holisticAiReports', { keyPath: 'key' });
+          reports.createIndex('by-game', 'gameId');
+        }
+        if (!db.objectStoreNames.contains('studyLessons')) {
+          const studies = db.createObjectStore('studyLessons', { keyPath: 'id' });
+          studies.createIndex('by-created', 'createdAt');
         }
       },
     });
@@ -123,4 +172,47 @@ export async function saveCachedAiExplanation(entry: CachedAiExplanation): Promi
 export async function clearAiExplanationCache(): Promise<void> {
   const db = await getDb();
   await db.clear('aiCache');
+}
+
+export async function getCachedHolisticReport(
+  key: string,
+): Promise<CachedHolisticAiReport | undefined> {
+  const db = await getDb();
+  return db.get('holisticAiReports', key);
+}
+
+export async function getLatestHolisticReportForGame(
+  gameId: string,
+): Promise<CachedHolisticAiReport | undefined> {
+  const db = await getDb();
+  const entries = await db.getAllFromIndex('holisticAiReports', 'by-game', gameId);
+  if (entries.length === 0) return undefined;
+  entries.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return entries[0];
+}
+
+export async function saveCachedHolisticReport(entry: CachedHolisticAiReport): Promise<void> {
+  const db = await getDb();
+  await db.put('holisticAiReports', entry);
+}
+
+export async function deleteHolisticReport(key: string): Promise<void> {
+  const db = await getDb();
+  await db.delete('holisticAiReports', key);
+}
+
+export async function listSavedStudyLessons(): Promise<SavedStudyLessonEntry[]> {
+  const db = await getDb();
+  const entries = await db.getAllFromIndex('studyLessons', 'by-created');
+  return entries.reverse();
+}
+
+export async function saveStudyLesson(entry: SavedStudyLessonEntry): Promise<void> {
+  const db = await getDb();
+  await db.put('studyLessons', entry);
+}
+
+export async function deleteStudyLesson(id: string): Promise<void> {
+  const db = await getDb();
+  await db.delete('studyLessons', id);
 }

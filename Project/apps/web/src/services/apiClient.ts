@@ -1,4 +1,5 @@
 import type { BasicGameReview } from '@chess/review-core';
+import type { SharedHolisticAiReport } from './aiCoach';
 
 export interface ApiUser {
   id: string;
@@ -44,6 +45,7 @@ export interface ApiStoredReview {
   accuracyWhite: number | null;
   accuracyBlack: number | null;
   data: BasicGameReview;
+  sharedAiReport?: SharedHolisticAiReport | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -272,12 +274,20 @@ export const apiClient = {
     );
   },
 
-  async setReviewShare(gameId: string, isPublic: boolean) {
-    return requestJson<{ shareId: string | null; isPublic: boolean }>(
+  async setReviewShare(
+    gameId: string,
+    isPublic: boolean,
+    aiReport?: SharedHolisticAiReport | null,
+  ) {
+    const body: { isPublic: boolean; aiReport?: SharedHolisticAiReport | null } = { isPublic };
+    if (aiReport !== undefined) {
+      body.aiReport = aiReport;
+    }
+    return requestJson<{ shareId: string | null; isPublic: boolean; hasSharedAiReport?: boolean }>(
       `/api/games/${encodeURIComponent(gameId)}/review/share`,
       {
         method: 'POST',
-        body: JSON.stringify({ isPublic }),
+        body: JSON.stringify(body),
       },
     );
   },

@@ -126,6 +126,7 @@ export function sharedResponseToStoredGame(shared: ApiSharedReviewResponse): Sto
     reviewStatus: 'completed',
     shareId: shared.review.shareId,
     isShared: shared.review.isPublic,
+    sharedAiReport: shared.review.sharedAiReport ?? null,
   };
 }
 

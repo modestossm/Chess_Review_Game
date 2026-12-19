@@ -1,11 +1,23 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { INITIAL_FEN } from '@chess/chess-core';
+import { applyMove, INITIAL_FEN } from '@chess/chess-core';
 import {
+  buildBasicGameReview,
+  buildHolisticGameDigest,
+  matchGameReferences,
+} from '@chess/review-core';
+import {
+  askStudyPositionWithAi,
   buildAiCoachPrompt,
+  buildHolisticGamePrompt,
+  buildStudyLessonPrompt,
   completeOpenAiOAuthCallback,
+  explainMoveInGameContext,
   explainMoveWithAi,
   extractCandidateMoveFromQuestion,
   fetchProviderModels,
+  generateHolisticGameReview,
+  generateStudyLessonWithAi,
+  parseHolisticAiReport,
   type AiCoachConfig,
 } from '../aiCoach';
 
@@ -376,5 +388,267 @@ describe('aiCoach service', () => {
     expect(firstNeonBody.generationConfig.maxOutputTokens).toBe(8192);
     expect(retryNeonBody.generationConfig.thinkingConfig).toBeUndefined();
     expect(retryNeonBody.generationConfig.maxOutputTokens).toBe(8192);
+  });
+
+  it('builds holistic prompts, parses fenced JSON safely, distinguishes curated vs AI refs, and batches full coverage', async () => {
+    const m1 = applyMove(INITIAL_FEN, 'e4', 1)!;
+    const m2 = applyMove(m1.fenAfter, 'e5', 2)!;
+    const m3 = applyMove(m2.fenAfter, 'Qh5', 3)!;
+    const moves = [m1.move, m2.move, m3.move];
+    const analyses = [
+      { fen: INITIAL_FEN, depth: 8, bestMove: 'e2e4', lines: [{ multipv: 1, depth: 8, score: { type: 'cp' as const, value: 20 }, bestMove: 'e2e4', pv: ['e2e4'] }] },
+      { fen: m1.fenAfter, depth: 8, bestMove: 'e7e5', lines: [{ multipv: 1, depth: 8, score: { type: 'cp' as const, value: 25 }, bestMove: 'e7e5', pv: ['e7e5'] }] },
+      { fen: m2.fenAfter, depth: 8, bestMove: 'g1f3', lines: [{ multipv: 1, depth: 8, score: { type: 'cp' as const, value: 20 }, bestMove: 'g1f3', pv: ['g1f3'] }] },
+      { fen: m3.fenAfter, depth: 8, bestMove: 'b8c6', lines: [{ multipv: 1, depth: 8, score: { type: 'cp' as const, value: -180 }, bestMove: 'b8c6', pv: ['b8c6'] }] },
+    ];
+    const review = buildBasicGameReview(moves, analyses, 8);
+    const digest = buildHolisticGameDigest(moves, review, {
+      whiteName: 'Sam',
+      blackName: 'Bot',
+      result: '0-1',
+    });
+    const refs = matchGameReferences(digest);
+
+    const prompt = buildHolisticGamePrompt(digest, refs, { locale: 'pt-BR', tone: 'didactic' });
+    expect(prompt.user).toContain('ANNOTATED_TIMELINE');
+    expect(prompt.user).toContain('CURATED_VERIFIED_REFERENCES');
+
+    const fencedJson = [
+      '```json',
+      JSON.stringify({
+        headline: 'Dama precoce custou a iniciativa',
+        characterTags: ['Abertura'],
+        executiveSummary: 'Brancas saíram do plano sólido com Qh5.',
+        phases: [{ phase: 'opening', verdict: 'Desvantagem', narrative: 'Perdeu tempos.', keyLesson: 'Desenvolva peças menores primeiro.' }],
+        decisiveMoments: [
+          { ply: 3, type: 'decisive_blunder', title: '2. Qh5', impact: 'Cedendo iniciativa.', betterIdea: 'Nf3' },
+          { ply: 99, type: 'turning_point', title: 'Inválido', impact: 'Deve ser filtrado.' },
+        ],
+        moveNotes: [{ ply: 3, contextNote: 'Exposição precoce da dama.', connectionToGame: 'Definiu o meio-jogo.' }],
+        references: {
+          techniques: [
+            { name: 'Tempo extra', explanation: 'Regra sugerida pela IA.', relatedPlies: [3, 999] },
+          ],
+          historicalGames: [
+            {
+              id: refs.historicalGames[0]!.id,
+              title: 'Ignorado',
+              meta: 'Ignorado',
+              connection: 'Conexão personalizada.',
+              takeaway: 'Lição clara.',
+            },
+            {
+              title: 'Partida Extra IA',
+              meta: 'Clássica',
+              connection: 'Comparação conceitual.',
+              takeaway: 'Desenvolvimento importa.',
+            },
+          ],
+        },
+        studyPlan: [{ title: 'Princípios', reason: 'Evitar dama precoce.', focusArea: 'opening' }],
+      }),
+      '```',
+    ].join('\n');
+
+    const parsed = parseHolisticAiReport(fencedJson, digest, refs, 'pt-BR');
+    expect(parsed.decisiveMoments.map((m) => m.ply)).toEqual([3]);
+    expect(parsed.references.historicalGames.some((g) => g.source === 'curated' && g.id === refs.historicalGames[0]!.id)).toBe(true);
+    expect(parsed.references.historicalGames.some((g) => g.source === 'ai' && g.title === 'Partida Extra IA')).toBe(true);
+    expect(parsed.references.techniques.some((t) => t.source === 'ai' && t.relatedPlies.length === 1 && t.relatedPlies[0] === 3)).toBe(true);
+
+    // Fallback when model returns plain text instead of JSON
+    const fallback = parseHolisticAiReport('Texto livre sem JSON.', digest, refs, 'pt-BR');
+    expect(fallback.executiveSummary).toBe('Texto livre sem JSON.');
+    expect(fallback.references.historicalGames.length).toBeGreaterThan(0);
+
+    // Full coverage mode sends a batch call for remaining plies (1 and 2)
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ choices: [{ message: { content: fencedJson } }] }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  moveNotes: [
+                    { ply: 1, contextNote: 'Controle central clássico.' },
+                    { ply: 2, contextNote: 'Resposta simétrica firme.' },
+                  ],
+                }),
+              },
+            },
+          ],
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          choices: [{ message: { content: 'No contexto da partida, Nf3 evitava perder tempos.' } }],
+        }),
+      });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const cfg: AiCoachConfig = {
+      provider: 'custom',
+      apiKey: '',
+      model: 'llama3.2',
+      baseUrl: 'http://localhost:11434/v1',
+      tone: 'didactic',
+    };
+    const generated = await generateHolisticGameReview(digest, refs, cfg, {
+      locale: 'pt-BR',
+      coverageMode: 'full',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(generated.report.moveNotes.map((n) => n.ply)).toEqual([1, 2, 3]);
+
+    const contextual = await explainMoveInGameContext(
+      {
+        digest,
+        targetMove: digest.moves[2]!,
+        reportSummary: generated.report.executiveSummary,
+        locale: 'pt-BR',
+        tone: 'didactic',
+        question: 'Por que não jogar Cf3?',
+      },
+      cfg,
+    );
+    expect(contextual.text).toContain('Nf3');
+  });
+
+  it('builds study lesson prompts, validates returned moves against chess.js, and grounds study Q&A in FEN + Stockfish lines', async () => {
+    const prompt = buildStudyLessonPrompt({
+      topic: 'Sistema London',
+      perspective: 'w',
+      length: 'essential',
+      locale: 'pt-BR',
+      tone: 'didactic',
+    });
+    expect(prompt.user).toContain('TOPIC: Sistema London');
+    expect(prompt.system).toContain('SAN INGLESA');
+
+    const lessonJson = JSON.stringify({
+      title: 'Sistema London',
+      overview: 'Abertura sólida com Bf4.',
+      startingFen: INITIAL_FEN,
+      whitePlans: ['Controlar e5'],
+      blackPlans: ['Ruptura ...c5'],
+      mainLine: [
+        { san: 'd4', comment: 'Centro' },
+        { san: 'd5', comment: 'Resposta clássica' },
+        { san: 'Bf4', comment: 'Lance do London' },
+        { san: 'INVALID99', comment: 'Deve truncar aqui' },
+      ],
+    });
+
+    const mockFetch = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ choices: [{ message: { content: lessonJson } }] }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          choices: [{ message: { content: 'Após ...c5, responda c3 mantendo a pirâmide sólida.' } }],
+        }),
+      });
+    vi.stubGlobal('fetch', mockFetch);
+
+    const cfg: AiCoachConfig = {
+      provider: 'custom',
+      apiKey: '',
+      model: 'llama3.2',
+      baseUrl: 'http://localhost:11434/v1',
+      tone: 'didactic',
+    };
+
+    const generated = await generateStudyLessonWithAi(
+      {
+        topic: 'Sistema London',
+        perspective: 'w',
+        length: 'essential',
+        locale: 'pt-BR',
+        tone: 'didactic',
+      },
+      cfg,
+    );
+    expect(generated.lesson.mainLine.map((s) => s.san)).toEqual(['d4', 'd5', 'Bf4']);
+    expect(generated.lesson.truncatedInvalidCount).toBe(1);
+
+    const qa = await askStudyPositionWithAi(
+      {
+        topic: 'Sistema London',
+        fen: generated.lesson.mainLine[2]!.fenAfter,
+        playedMovesSan: ['d4', 'd5', 'Bf4'],
+        perspective: 'w',
+        question: 'Como reagir a ...c5?',
+        engineLines: [{ evalText: '+0.2', pvSan: ['Nf6', 'e3', 'c5'] }],
+        locale: 'pt-BR',
+        tone: 'didactic',
+      },
+      cfg,
+    );
+    expect(qa.text).toContain('c3');
+    const qaBody = JSON.parse((mockFetch.mock.calls[1]?.[1] as { body: string }).body) as {
+      messages: Array<{ content: string }>;
+    };
+    expect(qaBody.messages[1]!.content).toContain('STOCKFISH_TOP_LINES:');
+    expect(qaBody.messages[1]!.content).toContain(generated.lesson.mainLine[2]!.fenAfter);
+
+    // Repair malformed/truncated JSON (trailing comma + unescaped newline + missing closing braces)
+    const dirtyJson = `\`\`\`json
+{
+  "title": "Sistema London",
+  "overview": "Linha 1
+Linha 2",
+  "whitePlans": ["Atacar e5",],
+  "mainLine": [
+    { "san": "d4", "comment": "Centro sólido", },
+    { "san": "d5", "comment": "Bloqueia e4" }
+`;
+    const dirtyFetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: dirtyJson } }] }),
+    });
+    vi.stubGlobal('fetch', dirtyFetch);
+    const repaired = await generateStudyLessonWithAi(
+      {
+        topic: 'Sistema London',
+        perspective: 'w',
+        length: 'essential',
+        locale: 'pt-BR',
+        tone: 'didactic',
+      },
+      cfg,
+    );
+    expect(repaired.lesson.title).toBe('Sistema London');
+    expect(repaired.lesson.overview).toContain('Linha 1');
+    expect(repaired.lesson.whitePlans).toEqual(['Atacar e5']);
+    expect(repaired.lesson.mainLine.map((s) => s.san)).toEqual(['d4', 'd5']);
+
+    // Unrecoverable raw JSON throws a clear error instead of dumping raw JSON into overview
+    const brokenFetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: '{ "mainLine": : : broken' } }] }),
+    });
+    vi.stubGlobal('fetch', brokenFetch);
+    await expect(
+      generateStudyLessonWithAi(
+        {
+          topic: 'Sistema London',
+          perspective: 'w',
+          length: 'essential',
+          locale: 'pt-BR',
+          tone: 'didactic',
+        },
+        cfg,
+      ),
+    ).rejects.toThrow(/JSON/i);
   });
 });
