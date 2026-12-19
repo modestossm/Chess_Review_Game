@@ -35,6 +35,7 @@ import type { StudyLabLaunchRequest } from '../components/StudyBoardModal';
 import { Card, hasOpenModal } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
 import { usePlayerProfile } from '../contexts/PlayerAvatarContext';
+import { useBotPortrait } from '../features/bots/botPortraitStore';
 import { RetryPanel, ReviewModals } from '../features/review/ReviewModals';
 import { ReviewToolbar } from '../features/review/ReviewToolbar';
 import { useRetryAlternative } from '../features/review/useRetryAlternative';
@@ -291,35 +292,6 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [goNextPly, goPrevPly]);
 
-  useEffect(() => {
-    if (!sequencePlayback) return;
-    if (sequencePlayback.stepIndex >= sequencePlayback.pvUci.length) {
-      const doneTimer = setTimeout(() => setSequencePlayback(null), 900);
-      return () => clearTimeout(doneTimer);
-    }
-    const timer = setTimeout(() => {
-      setSequencePlayback((prev) => {
-        if (!prev || prev.stepIndex >= prev.pvUci.length) return null;
-        const uci = prev.pvUci[prev.stepIndex]!;
-        if (uci.length < 4) return null;
-        const applied = applyMove(prev.fen, {
-          from: uci.slice(0, 2) as Square,
-          to: uci.slice(2, 4) as Square,
-          promotion: uci.length >= 5 ? (uci[4] as PieceType) : undefined,
-        });
-        if (!applied) return null;
-        soundService.playMove();
-        return {
-          ...prev,
-          stepIndex: prev.stepIndex + 1,
-          fen: applied.fenAfter,
-          lastMove: { from: applied.move.from, to: applied.move.to },
-        };
-      });
-    }, 650);
-    return () => clearTimeout(timer);
-  }, [sequencePlayback]);
-
   const displayedCaptures = useMemo(() => {
     if (
       sequencePlayback ||
@@ -467,14 +439,21 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
     }
     const target = displayedMoveForCard;
     if (!target) return;
-    const pv =
-      target.pvUci && target.pvUci.length > 0
-        ? target.pvUci
-        : target.bestMoveUci
-          ? [target.bestMoveUci]
-          : [];
-    if (pv.length === 0) return;
-    setSequencePlayback({ pvUci: pv, stepIndex: 0, fen: target.fenBefore, lastMove: null });
+    const bestUci = target.bestMoveUci ?? target.pvUci?.[0];
+    if (!bestUci || bestUci.length < 4) return;
+    const applied = applyMove(target.fenBefore, {
+      from: bestUci.slice(0, 2) as Square,
+      to: bestUci.slice(2, 4) as Square,
+      promotion: bestUci.length >= 5 ? (bestUci[4] as PieceType) : undefined,
+    });
+    if (!applied) return;
+    soundService.playMove();
+    setSequencePlayback({
+      pvUci: [bestUci],
+      stepIndex: 1,
+      fen: applied.fenAfter,
+      lastMove: { from: applied.move.from, to: applied.move.to },
+    });
   };
 
   const handleExportAnnotatedPgn = () => {
@@ -530,18 +509,22 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
     }
   };
 
+  const reviewBotPortraitUrl = useBotPortrait(game.mode === 'bot' ? game.botElo : undefined);
+
   const getReviewPlayerAvatarUrl = useCallback(
     (c: Color): string | null => {
       if (game.mode === 'bot') {
         const human = game.humanColor ?? 'w';
-        return c === human ? playerAvatarUrl : getBotAvatarUrl(game.botElo);
+        return c === human
+          ? playerAvatarUrl
+          : (reviewBotPortraitUrl ?? getBotAvatarUrl(game.botElo));
       }
       if (game.mode === 'pass-and-play') {
         return c === 'w' ? playerAvatarUrl : null;
       }
       return null;
     },
-    [game.botElo, game.humanColor, game.mode, playerAvatarUrl],
+    [game.botElo, game.humanColor, game.mode, playerAvatarUrl, reviewBotPortraitUrl],
   );
 
   const topColor: Color = flipped ? 'w' : 'b';

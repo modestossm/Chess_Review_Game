@@ -1,10 +1,16 @@
+import { lazy, Suspense, useState } from 'react';
 import { INITIAL_FEN } from '@chess/chess-core';
-import { BOT_PROFILES, type BotProfile } from '@chess/engine-adapter';
-import { Play, RefreshCw, Volume2, VolumeX } from 'lucide-react';
+import type { BotProfile } from '@chess/engine-adapter';
+import { ChevronRight, Flame, Play, RefreshCw, Volume2, VolumeX } from 'lucide-react';
 import { ChessBoard } from '../../components/ChessBoard';
 import { Button, Card, SegmentedControl } from '../../components/ui';
 import type { PieceStyle } from '../../contexts/PieceStyleContext';
 import { useI18n } from '../../i18n/I18nContext';
+import { getBotAvatarUrl } from '../../services/playerAvatar';
+import { getBotVisualById } from '../bots/botCatalog';
+import { useBotPortrait } from '../bots/botPortraitStore';
+
+const BotSelectorModal = lazy(() => import('../bots/BotSelectorModal'));
 
 export type PlayMode = 'bot' | 'pass-and-play';
 export type ColorChoice = 'w' | 'b' | 'random';
@@ -47,7 +53,12 @@ export function PlaySetupCard({
   onStartGame,
 }: PlaySetupCardProps) {
   const { t } = useI18n();
+  const [botModalOpen, setBotModalOpen] = useState(false);
   const previewFlipped = mode === 'bot' ? colorChoice === 'b' : manualFlip;
+  const botSpec = getBotVisualById(selectedBotId);
+  const botPortraitUrl = useBotPortrait(activeProfile.elo) ?? getBotAvatarUrl(activeProfile.elo);
+  const botsCopyMap = t.play.botSelector.bots as Record<string, { name: string; tagline: string }>;
+  const activeBotCopy = botsCopyMap[botSpec.id] ?? { name: botSpec.code, tagline: '' };
 
   const tierLabel = (tierKey: BotProfile['tierKey']) => {
     switch (tierKey) {
@@ -135,7 +146,7 @@ export function PlaySetupCard({
         {mode === 'bot' ? (
           <div className="space-y-2.5">
             <div>
-              <div className="flex items-center justify-between text-xs mb-1">
+              <div className="flex items-center justify-between text-xs mb-1.5">
                 <span className="font-medium text-stone-600 dark:text-stone-300">
                   {t.play.botElo}
                 </span>
@@ -143,19 +154,49 @@ export function PlaySetupCard({
                   {activeProfile.elo} Elo · {tierLabel(activeProfile.tierKey)}
                 </span>
               </div>
-              <select
-                aria-label={t.play.botElo}
-                data-testid="bot-elo-select"
-                value={selectedBotId}
-                onChange={(e) => onSelectBotId(e.target.value)}
-                className="w-full rounded-lg border border-line-strong bg-surface-subtle px-2.5 py-2 text-xs sm:text-sm"
+              <button
+                type="button"
+                data-testid="open-bot-selector-btn"
+                onClick={() => setBotModalOpen(true)}
+                className="w-full group flex items-center gap-3 p-2 rounded-xl border border-line-strong bg-surface-subtle hover:bg-surface-inset transition-colors text-left cursor-pointer"
               >
-                {BOT_PROFILES.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.elo} Elo — {tierLabel(p.tierKey)}
-                  </option>
-                ))}
-              </select>
+                <div
+                  className="relative w-12 h-12 rounded-lg overflow-hidden border border-line-strong shrink-0 bg-[#151412]"
+                  style={{ boxShadow: `0 0 0 1px ${botSpec.glowHex}33` }}
+                >
+                  <img
+                    src={botPortraitUrl}
+                    alt={`${activeBotCopy.name} (${activeProfile.elo} Elo)`}
+                    data-testid="setup-bot-avatar-img"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+                <div className="flex-1 min-w-0 space-y-1">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-sm font-semibold text-stone-900 dark:text-stone-100 truncate">
+                      {activeBotCopy.name}
+                    </span>
+                    <span className="font-mono text-[11px] text-stone-500 dark:text-stone-400 shrink-0">
+                      {activeProfile.elo} Elo
+                    </span>
+                    {botSpec.isFinalBoss && (
+                      <Flame className="w-3.5 h-3.5 text-red-500 shrink-0" />
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <div className="flex-1 h-1.5 rounded-full bg-surface-card overflow-hidden">
+                      <div
+                        className={`h-full rounded-full ${botSpec.threatBarClass}`}
+                        style={{ width: `${Math.min(100, Math.round(botSpec.threatLevel * 10))}%` }}
+                      />
+                    </div>
+                    <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 shrink-0">
+                      {t.play.botSelector.changeBtn}
+                    </span>
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-stone-400 group-hover:text-stone-700 dark:group-hover:text-stone-200 transition-colors shrink-0" />
+              </button>
             </div>
 
             <div className="flex items-center justify-between gap-2">
@@ -217,6 +258,17 @@ export function PlaySetupCard({
           {t.play.startGame}
         </Button>
       </Card>
+
+      {botModalOpen && (
+        <Suspense fallback={null}>
+          <BotSelectorModal
+            open={botModalOpen}
+            selectedBotId={selectedBotId}
+            onSelect={onSelectBotId}
+            onClose={() => setBotModalOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

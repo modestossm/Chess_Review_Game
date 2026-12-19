@@ -16,17 +16,21 @@ test.describe('Chess Review Game Stage 1 E2E', () => {
     await expect(page.getByTestId('play-setup-card')).toBeVisible();
     await expect(page.getByTestId('play-moves-panel')).toHaveCount(0);
 
-    await page.getByTestId('bot-elo-select').selectOption('bot-400');
+    await page.getByTestId('open-bot-selector-btn').click();
+    await expect(page.getByTestId('bot-selector-modal')).toBeVisible();
+    await page.getByTestId('bot-card-bot-400').click();
+    await page.getByTestId('confirm-bot-btn').click();
+    await expect(page.getByTestId('bot-selector-modal')).toHaveCount(0);
     await page.getByTestId('new-game-btn').click();
 
     await expect(page.getByTestId('play-setup-card')).toHaveCount(0);
-    await expect(page.getByTestId('bot-elo-select')).toHaveCount(0);
+    await expect(page.getByTestId('open-bot-selector-btn')).toHaveCount(0);
     await expect(page.getByTestId('play-moves-panel')).toBeVisible();
 
     // Bot portrait and read-only human player avatar slot during the match
     const botAvatar = page.getByTestId('bot-avatar-img');
     await expect(botAvatar).toBeVisible();
-    await expect(botAvatar).toHaveAttribute('src', /\/avatars\/bot-default\.png$/);
+    await expect(botAvatar).toHaveAttribute('src', /^(data:image\/|\/avatars\/bot-default\.png)/);
 
     await expect(page.getByTestId('player-avatar-slot')).toBeVisible();
     await expect(page.getByTestId('player-avatar-input')).toHaveCount(0);
@@ -848,17 +852,21 @@ test.describe('Chess Review Game Stage 1 E2E', () => {
     await expect(page.getByTestId('play-setup-card')).toBeVisible();
     await expect(page.getByTestId('play-moves-panel')).toHaveCount(0);
 
-    await page.getByTestId('bot-elo-select').selectOption('bot-400');
+    await page.getByTestId('open-bot-selector-btn').click();
+    await expect(page.getByTestId('bot-selector-modal')).toBeVisible();
+    await page.getByTestId('bot-card-bot-400').click();
+    await page.getByTestId('confirm-bot-btn').click();
+    await expect(page.getByTestId('bot-selector-modal')).toHaveCount(0);
     await page.getByTestId('new-game-btn').click();
 
     await expect(page.getByTestId('play-setup-card')).toHaveCount(0);
-    await expect(page.getByTestId('bot-elo-select')).toHaveCount(0);
+    await expect(page.getByTestId('open-bot-selector-btn')).toHaveCount(0);
     await expect(page.getByTestId('play-moves-panel')).toBeVisible();
 
     // Bot portrait and read-only human player avatar slot during the match
     const botAvatar = page.getByTestId('bot-avatar-img');
     await expect(botAvatar).toBeVisible();
-    await expect(botAvatar).toHaveAttribute('src', /\/avatars\/bot-default\.png$/);
+    await expect(botAvatar).toHaveAttribute('src', /^(data:image\/|\/avatars\/bot-default\.png)/);
 
     await expect(page.getByTestId('player-avatar-slot')).toBeVisible();
     await expect(page.getByTestId('player-avatar-input')).toHaveCount(0);
@@ -911,7 +919,9 @@ test.describe('Chess Review Game Stage 1 E2E', () => {
     page,
   }) => {
     await page.goto('/');
-    await page.getByTestId('bot-elo-select').selectOption('bot-400');
+    await page.getByTestId('open-bot-selector-btn').click();
+    await page.getByTestId('bot-card-bot-400').click();
+    await page.getByTestId('confirm-bot-btn').click();
     await page.getByTestId('new-game-btn').click();
     await expect(page.getByTestId('play-moves-panel')).toBeVisible();
 

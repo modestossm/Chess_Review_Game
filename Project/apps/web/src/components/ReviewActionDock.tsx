@@ -197,20 +197,21 @@ export function ReviewActionDock({
 
       {/* 4-button helper action row */}
       {showActionButtons && (
-        <div className="grid grid-cols-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.25fr)_minmax(0,1.1fr)] gap-1.5">
+        <div className="grid grid-cols-[auto_minmax(0,1fr)_minmax(0,1.15fr)_minmax(0,1fr)] gap-1.5">
           <button
             type="button"
             data-testid="coach-retry-btn"
             onClick={onRetry}
             disabled={!canRetry}
-            className={`${baseActionBtn} border ${
+            aria-label={t.review.dockRetry}
+            title={t.review.dockRetry}
+            className={`${baseActionBtn} w-8 sm:w-9 px-0 border ${
               inRetryMode
                 ? 'border-amber-500/50 bg-amber-500/12 text-amber-800 dark:text-amber-300'
                 : 'border-line-strong bg-surface-card text-stone-800 dark:text-stone-100 hover:bg-surface-inset'
             }`}
           >
             <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">{t.review.dockRetry}</span>
           </button>
 
           <button
@@ -218,6 +219,7 @@ export function ReviewActionDock({
             data-testid="show-sequence-btn"
             onClick={onToggleBest}
             disabled={!canShowBest}
+            title={isSequencePlaying ? t.review.stopSequence : t.review.dockBest}
             className={`${baseActionBtn} border ${
               isSequencePlaying
                 ? 'border-rose-600 bg-rose-600 text-white'
@@ -227,7 +229,7 @@ export function ReviewActionDock({
             {isSequencePlaying ? (
               <>
                 <StopIcon className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">{t.review.stopSequence}</span>
+                <span className="truncate">{t.review.dockBest}</span>
               </>
             ) : (
               <>

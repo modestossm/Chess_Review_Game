@@ -1,3 +1,4 @@
+import { getCachedBotPortrait } from '../features/bots/botPortraitStore';
 import {
   readJsonStorage,
   readStorage,
@@ -51,6 +52,10 @@ export const BOT_AVATAR_BY_ELO: Partial<Record<number, string>> = {};
 
 export function getBotAvatarUrl(elo?: number): string {
   if (elo !== undefined) {
+    const cached = getCachedBotPortrait(elo);
+    if (cached) {
+      return cached;
+    }
     const specific = BOT_AVATAR_BY_ELO[elo];
     if (specific) {
       return specific;

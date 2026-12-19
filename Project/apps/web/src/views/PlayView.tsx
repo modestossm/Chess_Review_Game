@@ -235,17 +235,19 @@ export function PlayView({
       if (persistedRef.current || finalMoves.length === 0) return null;
 
       persistedRef.current = true;
+      const botsMap = t.play.botSelector.bots as Record<string, { name: string; tagline: string }>;
+      const botDisplayName = `${botsMap[activeProfile.id]?.name ?? 'Bot'} (${activeProfile.elo} Elo)`;
       const whiteName =
         mode === 'bot'
           ? humanColor === 'w'
             ? t.play.you
-            : `Bot (${activeProfile.elo} Elo)`
+            : botDisplayName
           : t.play.player1;
       const blackName =
         mode === 'bot'
           ? humanColor === 'b'
             ? t.play.you
-            : `Bot (${activeProfile.elo} Elo)`
+            : botDisplayName
           : t.play.player2;
 
       const pgn = exportPgn({
@@ -290,10 +292,12 @@ export function PlayView({
     },
     [
       activeProfile.elo,
+      activeProfile.id,
       humanColor,
       mode,
       savedGame,
       startingFen,
+      t.play.botSelector.bots,
       t.play.player1,
       t.play.player2,
       t.play.you,
@@ -600,9 +604,12 @@ export function PlayView({
     user?.displayName,
     t.play.you,
   );
+  const botsMap = t.play.botSelector.bots as Record<string, { name: string; tagline: string }>;
+  const activeBotDisplayName = `${botsMap[activeProfile.id]?.name ?? 'Bot'} (${activeProfile.elo} Elo)`;
+
   const getPlayerLabel = (c: Color) => {
     if (mode === 'bot') {
-      return c === humanColor ? resolvedPlayerName : `Bot (${activeProfile.elo} Elo)`;
+      return c === humanColor ? resolvedPlayerName : activeBotDisplayName;
     }
     return c === 'w'
       ? resolvePlayerDisplayName(profile.displayName, user?.displayName, t.play.player1)
