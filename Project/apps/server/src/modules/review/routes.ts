@@ -2,7 +2,11 @@ import type { BasicGameReview } from '@chess/review-core';
 import type { FastifyInstance, preHandlerHookHandler } from 'fastify';
 import { z } from 'zod';
 import { requireAuthUser } from '../../shared/auth.js';
-import { basicGameReviewSchema, type ReviewService } from './service.js';
+import {
+  basicGameReviewSchema,
+  sharedAiReportSchema,
+  type ReviewService,
+} from './service.js';
 
 const gameIdParamsSchema = z.object({
   gameId: z.string().uuid(),
@@ -10,6 +14,7 @@ const gameIdParamsSchema = z.object({
 
 const shareBodySchema = z.object({
   isPublic: z.boolean(),
+  aiReport: sharedAiReportSchema.nullable().optional(),
 });
 
 const shareParamsSchema = z.object({
@@ -43,7 +48,12 @@ export function registerReviewRoutes(
       const authUser = requireAuthUser(request);
       const params = gameIdParamsSchema.parse(request.params);
       const body = shareBodySchema.parse(request.body);
-      const share = await service.setShare(authUser.id, params.gameId, body.isPublic);
+      const share = await service.setShare(
+        authUser.id,
+        params.gameId,
+        body.isPublic,
+        body.aiReport,
+      );
       return reply.status(200).send(share);
     },
   );

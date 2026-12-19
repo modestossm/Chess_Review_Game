@@ -281,4 +281,35 @@ describe('Stage 5.1 AI Capabilities & Stateless CORS Proxy', () => {
     expect(sent.max_completion_tokens).toBe(900);
     expect(sent.temperature).toBeUndefined();
   });
+
+  it('accepts large holistic JSON prompts without logging the API key', async () => {
+    const secretKey = 'sk-holistic-never-log-98765';
+    logLines.length = 0;
+    capturedCalls.length = 0;
+
+    const largeUserPrompt = `GAME_TIMELINE\n${'p1 1. e4 [o/book] +0.2->+0.2\n'.repeat(450)}`;
+    expect(largeUserPrompt.length).toBeGreaterThan(10_000);
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/ai/proxy/explain',
+      headers: { 'x-provider-api-key': secretKey },
+      payload: {
+        provider: 'openai',
+        model: 'gpt-4o-mini',
+        system: 'Reply in strict JSON.',
+        user: largeUserPrompt,
+        maxTokens: 4096,
+        responseFormat: 'json',
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    const sent = JSON.parse(capturedCalls[0]?.body ?? '{}') as {
+      max_tokens?: number;
+      response_format?: { type?: string };
+    };
+    expect(sent.max_tokens).toBe(4096);
+    expect(sent.response_format?.type).toBe('json_object');
+    expect(logLines.join('\n')).not.toContain(secretKey);
+  });
 });

@@ -25,6 +25,105 @@ export interface GamesGateway {
   } | null>;
 }
 
+export const sharedAiReportSchema = z.object({
+  headline: z.string().max(300),
+  characterTags: z.array(z.string().max(80)).max(12),
+  executiveSummary: z.string().max(6000),
+  whiteAssessment: z.object({
+    summary: z.string().max(2000),
+    strength: z.string().max(800),
+    weakness: z.string().max(800),
+  }),
+  blackAssessment: z.object({
+    summary: z.string().max(2000),
+    strength: z.string().max(800),
+    weakness: z.string().max(800),
+  }),
+  phases: z
+    .array(
+      z.object({
+        phase: z.enum(['opening', 'middlegame', 'endgame']),
+        verdict: z.string().max(300),
+        narrative: z.string().max(3000),
+        keyLesson: z.string().max(1000),
+      }),
+    )
+    .max(6),
+  decisiveMoments: z
+    .array(
+      z.object({
+        ply: z.number().int().min(1).max(1000),
+        type: z.enum([
+          'opening_deviation',
+          'turning_point',
+          'decisive_blunder',
+          'missed_win',
+          'brilliant_moment',
+          'endgame_collapse',
+        ]),
+        title: z.string().max(300),
+        impact: z.string().max(2000),
+        betterIdea: z.string().max(1000).optional(),
+      }),
+    )
+    .max(20),
+  moveNotes: z
+    .array(
+      z.object({
+        ply: z.number().int().min(1).max(1000),
+        contextNote: z.string().max(2000),
+        connectionToGame: z.string().max(1000).optional(),
+      }),
+    )
+    .max(500),
+  references: z.object({
+    openingNote: z.string().max(2000).optional(),
+    techniques: z
+      .array(
+        z.object({
+          id: z.string().max(100).optional(),
+          name: z.string().max(200),
+          explanation: z.string().max(1500),
+          relatedPlies: z.array(z.number().int().min(1).max(1000)).max(20),
+          source: z.enum(['curated', 'ai']),
+        }),
+      )
+      .max(20),
+    historicalGames: z
+      .array(
+        z.object({
+          id: z.string().max(100).optional(),
+          title: z.string().max(300),
+          meta: z.string().max(300),
+          connection: z.string().max(1500),
+          takeaway: z.string().max(1000),
+          source: z.enum(['curated', 'ai']),
+        }),
+      )
+      .max(12),
+  }),
+  studyPlan: z
+    .array(
+      z.object({
+        title: z.string().max(200),
+        reason: z.string().max(1000),
+        focusArea: z.enum(['opening', 'middlegame', 'endgame', 'tactics', 'calculation']),
+      }),
+    )
+    .max(6),
+  meta: z.object({
+    model: z.string().max(160),
+    provider: z.string().max(60),
+    tone: z.enum(['didactic', 'casual']),
+    coverageMode: z.enum(['hybrid', 'full']),
+    locale: z.enum(['pt-BR', 'en']),
+    reviewDepth: z.number().int().min(1).max(40),
+    createdAt: z.string().max(64),
+  }),
+});
+
+export type SharedAiReportPayload = z.infer<typeof sharedAiReportSchema>;
+
 export interface StoredReviewRecord {
   id: string;
   gameId: string;
@@ -33,6 +132,7 @@ export interface StoredReviewRecord {
   accuracyWhite: number | null;
   accuracyBlack: number | null;
   data: BasicGameReview;
+  sharedAiReport?: SharedAiReportPayload | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -114,6 +214,8 @@ export const basicGameReviewSchema = z.object({
 });
 
 function toStoredReview(row: typeof reviews.$inferSelect): StoredReviewRecord {
+  const rawData = row.data as BasicGameReview & { sharedAiReport?: SharedAiReportPayload | null };
+  const { sharedAiReport, ...cleanReview } = rawData;
   return {
     id: row.id,
     gameId: row.gameId,
@@ -121,7 +223,8 @@ function toStoredReview(row: typeof reviews.$inferSelect): StoredReviewRecord {
     isPublic: row.isPublic,
     accuracyWhite: row.accuracyWhite !== null ? Number(row.accuracyWhite) : null,
     accuracyBlack: row.accuracyBlack !== null ? Number(row.accuracyBlack) : null,
-    data: row.data,
+    data: cleanReview,
+    sharedAiReport: sharedAiReport ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -209,7 +312,8 @@ export class ReviewService implements ReviewPublicApi {
     userId: string,
     gameId: string,
     isPublic: boolean,
-  ): Promise<{ shareId: string | null; isPublic: boolean }> {
+    aiReport?: SharedAiReportPayload | null,
+  ): Promise<{ shareId: string | null; isPublic: boolean; hasSharedAiReport: boolean }> {
     const owned = await this.gamesGateway.verifyGameOwnership(gameId, userId);
     if (!owned) {
       throw new NotFoundError('Game not found', 'GAME_NOT_FOUND');
@@ -225,12 +329,23 @@ export class ReviewService implements ReviewPublicApi {
       throw new NotFoundError('Review not found', 'REVIEW_NOT_FOUND');
     }
 
+    const rawExisting = existing.data as BasicGameReview & {
+      sharedAiReport?: SharedAiReportPayload | null;
+    };
+    const nextAiReport =
+      aiReport !== undefined ? aiReport : (rawExisting.sharedAiReport ?? null);
+    const nextData = {
+      ...rawExisting,
+      sharedAiReport: nextAiReport,
+    } as BasicGameReview;
+
     const shareId = existing.shareId ?? (isPublic ? crypto.randomBytes(9).toString('base64url') : null);
     const [updated] = await this.db
       .update(reviews)
       .set({
         isPublic,
         shareId,
+        data: nextData,
         updatedAt: new Date(),
       })
       .where(eq(reviews.id, existing.id))
@@ -243,6 +358,7 @@ export class ReviewService implements ReviewPublicApi {
     return {
       shareId: updated.shareId ?? null,
       isPublic: updated.isPublic,
+      hasSharedAiReport: Boolean(nextAiReport),
     };
   }
 

@@ -22,11 +22,12 @@ export const proxyExplainBodySchema = z.object({
     .min(1)
     .max(120)
     .regex(/^[a-zA-Z0-9._:/-]+$/, 'Invalid model identifier'),
-  system: z.string().min(1).max(4000),
-  user: z.string().min(1).max(10000),
+  system: z.string().min(1).max(8000),
+  user: z.string().min(1).max(45000),
   temperature: z.number().min(0).max(1).default(0.3),
-  maxTokens: z.number().int().min(32).max(2000).default(350),
+  maxTokens: z.number().int().min(32).max(8192).default(350),
   reasoningEffort: z.enum(REASONING_EFFORTS).default('auto'),
+  responseFormat: z.enum(['text', 'json']).default('text'),
 });
 
 function isOpenAiReasoningModel(model: string): boolean {
@@ -83,14 +84,17 @@ export class AiProxyService {
       throw new BadRequestError('Missing x-provider-api-key header', 'MISSING_PROVIDER_KEY');
     }
 
-    const signal = AbortSignal.timeout(20_000);
+    const signal = AbortSignal.timeout(90_000);
 
     if (input.provider === 'gemini') {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(input.model)}:generateContent`;
       const baseGenerationConfig: Record<string, unknown> = {
         temperature: input.temperature,
-        maxOutputTokens: 8192,
+        maxOutputTokens: Math.min(16384, Math.max(8192, input.maxTokens * 2)),
       };
+      if (input.responseFormat === 'json') {
+        baseGenerationConfig.responseMimeType = 'application/json';
+      }
       const generationConfigWithThinking: Record<string, unknown> = { ...baseGenerationConfig };
       let hasThinkingConfig = false;
       if (input.reasoningEffort !== 'auto') {
@@ -132,6 +136,11 @@ export class AiProxyService {
         response = await sendGemini(generationConfigWithThinking);
         if (response.status === 400 && hasThinkingConfig) {
           response = await sendGemini(baseGenerationConfig);
+        }
+        if (response.status === 400 && input.responseFormat === 'json') {
+          const fallbackConfig = { ...baseGenerationConfig };
+          delete fallbackConfig.responseMimeType;
+          response = await sendGemini(fallbackConfig);
         }
       } catch {
         throw new AppError(502, 'AI_UPSTREAM_ERROR', 'Failed to reach upstream AI provider');
@@ -180,7 +189,7 @@ export class AiProxyService {
       const anthropicBody: Record<string, unknown> = {
         model: input.model,
         max_tokens: useThinking
-          ? budgetMap[input.reasoningEffort as Exclude<ReasoningEffort, 'auto'>] + 400
+          ? budgetMap[input.reasoningEffort as Exclude<ReasoningEffort, 'auto'>] + input.maxTokens
           : input.maxTokens,
         system: input.system,
         messages: [{ role: 'user', content: input.user }],
@@ -257,6 +266,9 @@ export class AiProxyService {
         requestPayload.reasoning = { effort: input.reasoningEffort };
       }
     }
+    if (input.responseFormat === 'json' && input.provider !== 'groq') {
+      requestPayload.response_format = { type: 'json_object' };
+    }
 
     let response: Response;
     try {
@@ -266,6 +278,16 @@ export class AiProxyService {
         signal,
         body: JSON.stringify(requestPayload),
       });
+      if (response.status === 400 && requestPayload.response_format) {
+        const retryPayload = { ...requestPayload };
+        delete retryPayload.response_format;
+        response = await this.fetchImpl(endpoint, {
+          method: 'POST',
+          headers,
+          signal,
+          body: JSON.stringify(retryPayload),
+        });
+      }
     } catch {
       throw new AppError(502, 'AI_UPSTREAM_ERROR', 'Failed to reach upstream AI provider');
     }
