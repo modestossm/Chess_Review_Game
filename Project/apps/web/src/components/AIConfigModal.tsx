@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Bot, Info, KeyRound, RefreshCw, ShieldCheck, Trash2, X } from 'lucide-react';
+import { Bot, Info, KeyRound, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
+import { Banner, Button, Modal, SegmentedControl } from './ui';
 import {
   clearAiApiKey,
   CURATED_MODELS,
@@ -181,48 +182,39 @@ export function AIConfigModal({ initialConfig, onSave, onClose }: AIConfigModalP
     }
   };
 
-  return (
-    <div
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-3"
-      onClick={onClose}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        data-testid="ai-config-modal"
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md max-h-[calc(100dvh-24px)] overflow-y-auto rounded-2xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#1f1d1a] p-4 shadow-2xl space-y-3"
-      >
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-base font-bold flex items-center gap-2">
-            <Bot className="w-4 h-4 text-emerald-500" />
-            {t.review.aiModal.title}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t.review.aiModal.close}
-            className="p-1.5 rounded-lg text-stone-500 hover:bg-stone-200 dark:hover:bg-stone-800 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+  const fieldClass =
+    'w-full rounded-lg border border-line-strong bg-surface-subtle px-2.5 py-2 text-xs text-stone-900 dark:text-stone-100';
 
-        <div className="flex items-start gap-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 p-2.5 text-xs text-emerald-800 dark:text-emerald-200">
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      size="md"
+      testId="ai-config-modal"
+      closeLabel={t.review.aiModal.close}
+      title={
+        <span className="inline-flex items-center gap-2">
+          <Bot className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+          {t.review.aiModal.title}
+        </span>
+      }
+    >
+      <div className="space-y-3">
+        <Banner tone="info" className="flex items-start gap-2">
           <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
           <p>{t.review.aiModal.privacyNote}</p>
-        </div>
+        </Banner>
 
         <div className="space-y-2.5 text-xs">
           <div>
-            <label className="block font-semibold mb-1 text-stone-700 dark:text-stone-300">
+            <label className="block font-medium mb-1 text-stone-700 dark:text-stone-300">
               {t.review.aiModal.providerLabel}
             </label>
             <select
               data-testid="ai-provider-select"
               value={provider}
               onChange={(e) => handleProviderChange(e.target.value as AiProvider)}
-              className="w-full rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 px-2.5 py-2"
+              className={fieldClass}
             >
               {PROVIDERS.map((key) => (
                 <option key={key} value={key}>
@@ -233,41 +225,36 @@ export function AIConfigModal({ initialConfig, onSave, onClose }: AIConfigModalP
           </div>
 
           <div>
-            <label className="block font-semibold mb-1 text-stone-700 dark:text-stone-300">
+            <label className="block font-medium mb-1 text-stone-700 dark:text-stone-300">
               {t.review.aiModal.toneLabel}
             </label>
-            <div className="grid grid-cols-2 gap-1.5">
-              {(['didactic', 'casual'] as const).map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  data-testid={`ai-tone-${option}`}
-                  onClick={() => setTone(option)}
-                  className={`py-1.5 px-2.5 rounded-lg border font-semibold cursor-pointer ${
-                    tone === option
-                      ? 'bg-emerald-600 text-white border-emerald-600'
-                      : 'border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800'
-                  }`}
-                >
-                  {t.review.aiModal.tones[option]}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              fullWidth
+              accent="emerald"
+              value={tone}
+              onChange={setTone}
+              options={(['didactic', 'casual'] as const).map((option) => ({
+                value: option,
+                label: t.review.aiModal.tones[option],
+                testId: `ai-tone-${option}`,
+              }))}
+            />
           </div>
 
           {provider !== 'none' && (
             <>
               {provider === 'openrouter' && (
                 <div className="space-y-1">
-                  <button
-                    type="button"
+                  <Button
+                    variant="primary"
+                    size="md"
                     data-testid="openrouter-pkce-btn"
                     onClick={() => void handleOpenRouterPkce()}
-                    className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold cursor-pointer"
+                    className="w-full"
                   >
                     <KeyRound className="w-3.5 h-3.5" />
                     {apiKey ? t.review.aiModal.openRouterConnected : t.review.aiModal.openRouterLogin}
-                  </button>
+                  </Button>
                   {pkceError && <p className="text-rose-500 text-[11px]">{pkceError}</p>}
                 </div>
               )}
@@ -275,21 +262,22 @@ export function AIConfigModal({ initialConfig, onSave, onClose }: AIConfigModalP
               {provider === 'openai_oauth' && (
                 <div className="space-y-1.5">
                   {capabilities?.openaiOAuth.enabled ? (
-                    <button
-                      type="button"
+                    <Button
+                      variant="primary"
+                      size="md"
                       data-testid="openai-oauth-btn"
                       onClick={() => void handleOpenAiOAuth()}
-                      className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-semibold cursor-pointer"
+                      className="w-full"
                     >
                       <KeyRound className="w-3.5 h-3.5" />
                       {apiKey
                         ? t.review.aiModal.openAiOAuthConnected
                         : t.review.aiModal.openAiOAuthLogin}
-                    </button>
+                    </Button>
                   ) : (
-                    <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-[11px] text-amber-700 dark:text-amber-300">
+                    <Banner tone="warning" className="text-[11px]">
                       {t.review.aiModal.openAiOAuthPendingApproval}
-                    </div>
+                    </Banner>
                   )}
                   {pkceError && <p className="text-rose-500 text-[11px]">{pkceError}</p>}
                 </div>
@@ -298,14 +286,14 @@ export function AIConfigModal({ initialConfig, onSave, onClose }: AIConfigModalP
               {provider !== 'openai_oauth' && (
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="font-semibold text-stone-700 dark:text-stone-300">
+                    <label className="font-medium text-stone-700 dark:text-stone-300">
                       {t.review.aiModal.apiKeyLabel}
                     </label>
                     {apiKey && (
                       <button
                         type="button"
                         onClick={handleClearKey}
-                        className="inline-flex items-center gap-1 text-[11px] text-rose-500 hover:underline cursor-pointer"
+                        className="inline-flex items-center gap-1 text-[11px] text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
                       >
                         <Trash2 className="w-3 h-3" />
                         {t.review.aiModal.clearKey}
@@ -318,14 +306,14 @@ export function AIConfigModal({ initialConfig, onSave, onClose }: AIConfigModalP
                     value={apiKey}
                     onChange={(e) => setApiKey(e.target.value)}
                     placeholder={t.review.aiModal.apiKeyPlaceholder}
-                    className="w-full rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 px-2.5 py-1.5 font-mono"
+                    className={`${fieldClass} font-mono`}
                   />
                 </div>
               )}
 
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="font-semibold text-stone-700 dark:text-stone-300">
+                  <label className="font-medium text-stone-700 dark:text-stone-300">
                     {t.review.aiModal.modelLabel}
                   </label>
                   <button
@@ -333,7 +321,7 @@ export function AIConfigModal({ initialConfig, onSave, onClose }: AIConfigModalP
                     disabled={loadingModels}
                     onClick={() => void loadModelsForCurrent()}
                     title={t.review.aiModal.refreshModels}
-                    className="inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400 hover:underline disabled:opacity-50 cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-400 hover:underline disabled:opacity-50 cursor-pointer"
                   >
                     <RefreshCw className={`w-3 h-3 ${loadingModels ? 'animate-spin' : ''}`} />
                   </button>
@@ -342,7 +330,7 @@ export function AIConfigModal({ initialConfig, onSave, onClose }: AIConfigModalP
                   data-testid="ai-model-select"
                   value={model}
                   onChange={(e) => setModel(e.target.value)}
-                  className="w-full rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 px-2.5 py-2 font-mono text-xs"
+                  className={`${fieldClass} font-mono`}
                 >
                   {modelOptions.map((option) => (
                     <option key={option} value={option}>
@@ -356,7 +344,7 @@ export function AIConfigModal({ initialConfig, onSave, onClose }: AIConfigModalP
                   </p>
                 )}
                 {!loadingModels && fetchedModels && (
-                  <p className="mt-1 text-[11px] text-emerald-600 dark:text-emerald-400">
+                  <p className="mt-1 text-[11px] text-emerald-700 dark:text-emerald-400 tabular-nums">
                     {fetchedModels.length} {t.review.aiModal.modelsLoadedCount}
                   </p>
                 )}
@@ -368,31 +356,26 @@ export function AIConfigModal({ initialConfig, onSave, onClose }: AIConfigModalP
               </div>
 
               <div>
-                <label className="block font-semibold mb-1 text-stone-700 dark:text-stone-300">
+                <label className="block font-medium mb-1 text-stone-700 dark:text-stone-300">
                   {t.review.aiModal.effortLabel}
                 </label>
-                <div className="grid grid-cols-4 gap-1.5">
-                  {(['auto', 'low', 'medium', 'high'] as const).map((option) => (
-                    <button
-                      key={option}
-                      type="button"
-                      data-testid={`ai-effort-${option}`}
-                      onClick={() => setReasoningEffort(option)}
-                      className={`py-1.5 px-2 rounded-lg border font-semibold cursor-pointer ${
-                        reasoningEffort === option
-                          ? 'bg-emerald-600 text-white border-emerald-600'
-                          : 'border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800'
-                      }`}
-                    >
-                      {t.review.aiModal.efforts[option]}
-                    </button>
-                  ))}
-                </div>
+                <SegmentedControl
+                  fullWidth
+                  size="xs"
+                  accent="emerald"
+                  value={reasoningEffort}
+                  onChange={setReasoningEffort}
+                  options={(['auto', 'low', 'medium', 'high'] as const).map((option) => ({
+                    value: option,
+                    label: t.review.aiModal.efforts[option],
+                    testId: `ai-effort-${option}`,
+                  }))}
+                />
               </div>
 
               {provider === 'custom' && (
                 <div>
-                  <label className="block font-semibold mb-1 text-stone-700 dark:text-stone-300">
+                  <label className="block font-medium mb-1 text-stone-700 dark:text-stone-300">
                     {t.review.aiModal.baseUrlLabel}
                   </label>
                   <input
@@ -400,22 +383,22 @@ export function AIConfigModal({ initialConfig, onSave, onClose }: AIConfigModalP
                     data-testid="ai-base-url-input"
                     value={baseUrl}
                     onChange={(e) => setBaseUrl(e.target.value)}
-                    className="w-full rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 px-2.5 py-1.5 font-mono"
+                    className={`${fieldClass} font-mono`}
                   />
                 </div>
               )}
 
               {provider !== 'custom' && capabilities?.proxyEnabled && (
-                <label className="flex items-start gap-2 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900/60 p-2.5 cursor-pointer">
+                <label className="flex items-start gap-2 rounded-lg border border-line-subtle bg-surface-subtle p-2.5 cursor-pointer">
                   <input
                     type="checkbox"
                     data-testid="ai-cors-proxy-checkbox"
                     checked={useCorsProxy}
                     onChange={(e) => setUseCorsProxy(e.target.checked)}
-                    className="mt-0.5 rounded"
+                    className="mt-0.5 rounded accent-emerald-600"
                   />
                   <span className="space-y-0.5">
-                    <span className="block font-semibold text-stone-700 dark:text-stone-200">
+                    <span className="block font-medium text-stone-700 dark:text-stone-200">
                       {t.review.aiModal.corsProxyLabel}
                     </span>
                     <span className="block text-[11px] text-stone-500 dark:text-stone-400">
@@ -427,10 +410,10 @@ export function AIConfigModal({ initialConfig, onSave, onClose }: AIConfigModalP
             </>
           )}
 
-          <div className="flex items-start gap-2 rounded-xl bg-stone-100 dark:bg-stone-900/80 border border-stone-300 dark:border-stone-800 p-2.5 text-[11px] text-stone-600 dark:text-stone-400">
+          <div className="flex items-start gap-2 rounded-lg bg-surface-subtle border border-line-subtle p-2.5 text-[11px] text-stone-600 dark:text-stone-400">
             <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-stone-500" />
             <div>
-              <p className="font-semibold text-stone-700 dark:text-stone-300">
+              <p className="font-medium text-stone-700 dark:text-stone-300">
                 {t.review.aiModal.subscriptionLimitTitle}
               </p>
               <p>{t.review.aiModal.subscriptionLimitNote}</p>
@@ -439,23 +422,14 @@ export function AIConfigModal({ initialConfig, onSave, onClose }: AIConfigModalP
         </div>
 
         <div className="flex justify-end gap-2 pt-1">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-3 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 text-xs font-medium cursor-pointer"
-          >
+          <Button variant="secondary" onClick={onClose}>
             {t.review.aiModal.close}
-          </button>
-          <button
-            type="button"
-            data-testid="ai-config-save-btn"
-            onClick={handleSave}
-            className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
-          >
+          </Button>
+          <Button variant="primary" data-testid="ai-config-save-btn" onClick={handleSave}>
             {t.review.aiModal.save}
-          </button>
+          </Button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

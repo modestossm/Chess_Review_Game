@@ -15,8 +15,7 @@ export function EvalBar({
   className = '',
 }: EvalBarProps) {
   const clampedWhite = Math.min(97, Math.max(3, whiteWinPercent));
-  const whiteFavored =
-    score.type === 'mate' ? score.value >= 0 : score.value >= 0;
+  const whiteFavored = score.value >= 0;
   const scoreLabel = formatScore(score);
 
   const whiteFillStyle = { height: `${clampedWhite}%` };
@@ -28,7 +27,7 @@ export function EvalBar({
     <div
       data-testid="eval-bar"
       aria-label={`Evaluation ${scoreLabel}`}
-      className={`relative w-6 sm:w-7 shrink-0 rounded-lg overflow-hidden border border-stone-300 dark:border-stone-700 bg-stone-800 flex flex-col select-none ${className}`}
+      className={`relative w-6 sm:w-7 shrink-0 rounded-none sm:rounded-[2px] overflow-hidden border-y border-r sm:border border-stone-300 dark:border-stone-700 bg-stone-800 flex flex-col select-none ${className}`}
     >
       {whiteAtBottom ? (
         <>

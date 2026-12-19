@@ -1,4 +1,5 @@
 import { ExternalLink, Scale } from 'lucide-react';
+import { Card, PageHeader } from '../components/ui';
 import {
   STOCKFISH_JS_FILE,
   STOCKFISH_VERSION,
@@ -19,26 +20,23 @@ export function LicensesView() {
   const { t } = useI18n();
 
   return (
-    <div className="h-full min-h-0 max-w-4xl w-full mx-auto flex flex-col gap-3 overflow-hidden">
-      <div className="shrink-0 flex items-center gap-2.5">
-        <Scale className="w-5 h-5 text-emerald-500 shrink-0" />
-        <div className="min-w-0">
-          <h1 className="text-lg sm:text-2xl font-bold truncate">{t.licenses.title}</h1>
-          <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-400 truncate">
-            {t.licenses.subtitle}
-          </p>
-        </div>
-      </div>
+    <div className="h-full min-h-0 max-w-3xl w-full mx-auto flex flex-col gap-3 overflow-hidden">
+      <PageHeader
+        title={t.licenses.title}
+        subtitle={t.licenses.subtitle}
+        icon={<Scale className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />}
+        className="shrink-0"
+      />
 
-      <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-2 gap-3 overflow-y-auto pr-1">
+      <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-2 gap-3 overflow-y-auto pr-1 pb-4">
         {/* Stockfish GPLv3 card */}
-        <section className="rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-4 space-y-2.5 flex flex-col justify-between">
+        <Card className="p-4 space-y-2.5 flex flex-col justify-between">
           <div className="space-y-2">
-            <h2 className="text-base font-bold">{t.licenses.stockfishTitle}</h2>
-            <p className="text-xs sm:text-sm text-stone-700 dark:text-stone-300 leading-relaxed">
+            <h2 className="text-sm sm:text-base font-semibold">{t.licenses.stockfishTitle}</h2>
+            <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-300 leading-relaxed">
               {t.licenses.stockfishDesc}
             </p>
-            <div className="rounded-lg bg-stone-100 dark:bg-stone-900 p-2.5 text-xs font-mono space-y-0.5">
+            <div className="rounded-md border border-line-subtle bg-surface-subtle p-2.5 text-xs font-mono space-y-0.5">
               <p>
                 {t.licenses.stockfishVersion}: <strong>stockfish@{STOCKFISH_VERSION}</strong>
               </p>
@@ -51,7 +49,7 @@ export function LicensesView() {
               href="/licenses/GPL-3.0.txt"
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 underline font-medium"
+              className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 hover:underline font-medium"
             >
               {t.licenses.viewGpl}
               <ExternalLink className="w-3.5 h-3.5" />
@@ -60,7 +58,7 @@ export function LicensesView() {
               href="https://github.com/nmrugg/stockfish.js"
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 underline font-medium"
+              className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 hover:underline font-medium"
             >
               {t.licenses.sourceWasm}
               <ExternalLink className="w-3.5 h-3.5" />
@@ -69,27 +67,27 @@ export function LicensesView() {
               href="https://github.com/official-stockfish/Stockfish"
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 underline font-medium"
+              className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 hover:underline font-medium"
             >
               {t.licenses.sourceOfficial}
               <ExternalLink className="w-3.5 h-3.5" />
             </a>
           </div>
-        </section>
+        </Card>
 
         <div className="flex flex-col gap-3 min-h-0">
-          {/* Proprietary board/UI */}
-          <section className="shrink-0 rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-4 space-y-1.5">
-            <h2 className="text-base font-bold">{t.licenses.proprietaryTitle}</h2>
-            <p className="text-xs sm:text-sm text-stone-700 dark:text-stone-300">
+          <Card className="shrink-0 p-4 space-y-1.5">
+            <h2 className="text-sm sm:text-base font-semibold">{t.licenses.proprietaryTitle}</h2>
+            <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-300">
               {t.licenses.proprietaryDesc}
             </p>
-          </section>
+          </Card>
 
-          {/* Permissive third-party */}
-          <section className="flex-1 min-h-0 rounded-xl border border-stone-300 dark:border-stone-800 bg-white dark:bg-[#22201d] p-4 flex flex-col gap-2 overflow-hidden">
-            <h2 className="shrink-0 text-base font-bold">{t.licenses.thirdPartyTitle}</h2>
-            <ul className="flex-1 min-h-0 overflow-y-auto divide-y divide-stone-200 dark:divide-stone-800 text-xs sm:text-sm pr-1">
+          <Card className="flex-1 min-h-0 p-4 flex flex-col gap-2 md:overflow-hidden">
+            <h2 className="shrink-0 text-sm sm:text-base font-semibold">
+              {t.licenses.thirdPartyTitle}
+            </h2>
+            <ul className="md:flex-1 md:min-h-0 md:overflow-y-auto divide-y divide-line-subtle text-xs sm:text-sm pr-1">
               {PERMISSIVE_DEPS.map((dep) => (
                 <li key={dep.name} className="py-1.5 flex items-center justify-between gap-2">
                   <a
@@ -100,13 +98,13 @@ export function LicensesView() {
                   >
                     {dep.name}
                   </a>
-                  <span className="font-mono text-xs px-2 py-0.5 rounded bg-stone-200 dark:bg-stone-800">
+                  <span className="font-mono text-xs px-2 py-0.5 rounded-md bg-surface-inset text-stone-700 dark:text-stone-300">
                     {dep.license}
                   </span>
                 </li>
               ))}
             </ul>
-          </section>
+          </Card>
         </div>
       </div>
     </div>

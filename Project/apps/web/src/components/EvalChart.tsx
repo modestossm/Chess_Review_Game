@@ -111,10 +111,7 @@ export function EvalChart({
 
   const activeLabel = activeCoord.pt.ply === 0 ? t.review.startPos : activeCoord.pt.label;
   const activeScoreText = formatScore(activeCoord.pt.score);
-  const whiteFavored =
-    activeCoord.pt.score.type === 'mate'
-      ? activeCoord.pt.score.value >= 0
-      : activeCoord.pt.score.value >= 0;
+  const whiteFavored = activeCoord.pt.score.value >= 0;
 
   const isTurningActive = turningPointPly !== null && activeCoord.pt.ply === turningPointPly;
   const totalPlies = points.length - 1;
@@ -133,12 +130,12 @@ export function EvalChart({
   return (
     <div
       data-testid="eval-chart-card"
-      className="w-full rounded-xl border border-stone-300 dark:border-[#35322d] bg-white dark:bg-[#22201d] text-stone-900 dark:text-[#f5f2eb] overflow-hidden shadow-xs"
+      className="w-full rounded-xl border border-line-subtle bg-surface-card text-stone-900 dark:text-[#f5f2eb] overflow-hidden"
     >
       {/* Header bar */}
       <div
         data-testid="eval-chart-header"
-        className="flex flex-nowrap items-center justify-between gap-1.5 sm:gap-2 h-[30px] lg:[@media(min-height:780px)]:h-[36px] overflow-hidden px-2 sm:px-2.5 lg:[@media(min-height:780px)]:px-3 border-b border-stone-200 dark:border-[#35322d]/80"
+        className="flex flex-nowrap items-center justify-between gap-1.5 sm:gap-2 h-[26px] sm:h-[30px] lg:[@media(min-height:780px)]:h-[36px] overflow-hidden px-2 sm:px-2.5 lg:[@media(min-height:780px)]:px-3 border-b border-line-subtle"
       >
         <div className="flex items-center gap-1.5 min-w-0 shrink-0">
           <span className="font-mono text-[11px] sm:text-xs font-bold tracking-tight whitespace-nowrap">
@@ -157,7 +154,7 @@ export function EvalChart({
           {isTurningActive && (
             <span
               title={t.review.turningPoint}
-              className="inline-flex items-center gap-1 px-1 sm:px-1.5 py-0.5 rounded bg-pink-500/15 text-pink-500 text-[10px] sm:text-[11px] leading-tight font-semibold whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-500/12 text-rose-600 dark:text-rose-400 text-[10px] sm:text-[11px] leading-tight font-semibold whitespace-nowrap shrink-0"
             >
               <span>◆</span>
               <span className="hidden sm:inline">{t.review.turningPoint}</span>
@@ -174,9 +171,9 @@ export function EvalChart({
       {/* Interactive smooth curve canvas */}
       <div className="px-2 sm:px-2.5 pt-1 pb-1 lg:[@media(min-height:780px)]:px-3 lg:[@media(min-height:780px)]:pt-2 lg:[@media(min-height:780px)]:pb-1.5">
         <div
-          className={`relative w-full rounded-lg overflow-hidden border border-stone-300 dark:border-[#35322d] bg-[#1b1916] cursor-crosshair select-none ${
+          className={`relative w-full rounded-md overflow-hidden border border-line-subtle bg-[#1b1916] cursor-crosshair select-none ${
             compact
-              ? 'h-[44px] [@media(max-width:1023px)_and_(min-height:840px)]:h-[56px] lg:[@media(min-height:780px)]:h-[76px] lg:[@media(min-height:900px)]:h-[96px]'
+              ? 'h-[34px] sm:h-[40px] lg:[@media(min-height:780px)]:h-[76px] lg:[@media(min-height:900px)]:h-[96px]'
               : 'h-[108px]'
           }`}
           onMouseMove={(e) => {
