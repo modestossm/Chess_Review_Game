@@ -2,7 +2,7 @@ import { and, count, desc, eq, or, sql } from 'drizzle-orm';
 import type { ServerDb } from '../../shared/db.js';
 import { NotFoundError } from '../../shared/errors.js';
 import type { EventBus } from '../../shared/events.js';
-import { games } from './schema.js';
+import { gameFavorites, games } from './schema.js';
 
 export interface GameRecord {
   id: string;
@@ -21,6 +21,7 @@ export interface GameRecord {
   humanColor: string | null;
   botElo: number | null;
   reviewStatus: string;
+  isFavorite: boolean;
   playedAt: string;
   createdAt: string;
 }
@@ -52,6 +53,7 @@ export interface CreateGameInput {
   source?: string;
   humanColor?: string | null;
   botElo?: number | null;
+  isFavorite?: boolean;
   playedAt?: string;
 }
 
@@ -83,7 +85,11 @@ export interface GamesPublicApi {
   createOnlineGame(input: CreateOnlineGameInput): Promise<GameRecord | null>;
 }
 
-function toGameRecord(row: typeof games.$inferSelect, viewerUserId?: string): GameRecord {
+function toGameRecord(
+  row: typeof games.$inferSelect,
+  viewerUserId?: string,
+  isFavorite = false,
+): GameRecord {
   let humanColor = row.humanColor ?? null;
   if (viewerUserId && row.mode === 'online') {
     if (row.opponentUserId === viewerUserId) {
@@ -109,6 +115,7 @@ function toGameRecord(row: typeof games.$inferSelect, viewerUserId?: string): Ga
     humanColor,
     botElo: row.botElo ?? null,
     reviewStatus: row.reviewStatus,
+    isFavorite,
     playedAt: row.playedAt.toISOString(),
     createdAt: row.createdAt.toISOString(),
   };
@@ -162,7 +169,19 @@ export class GamesService implements GamesPublicApi {
         .limit(1);
 
       if (existing) {
-        return { game: toGameRecord(existing), created: false };
+        if (input.isFavorite === true) {
+          await db
+            .insert(gameFavorites)
+            .values({ userId, gameId: existing.id })
+            .onConflictDoNothing();
+          return { game: toGameRecord(existing, userId, true), created: false };
+        }
+        const [fav] = await db
+          .select({ gameId: gameFavorites.gameId })
+          .from(gameFavorites)
+          .where(and(eq(gameFavorites.userId, userId), eq(gameFavorites.gameId, existing.id)))
+          .limit(1);
+        return { game: toGameRecord(existing, userId, Boolean(fav)), created: false };
       }
     }
 
@@ -193,13 +212,24 @@ export class GamesService implements GamesPublicApi {
       throw new Error('Failed to insert game');
     }
 
-    return { game: toGameRecord(inserted), created: true };
+    const shouldFavorite = input.isFavorite === true;
+    if (shouldFavorite) {
+      await db
+        .insert(gameFavorites)
+        .values({ userId, gameId: inserted.id })
+        .onConflictDoNothing();
+    }
+
+    return { game: toGameRecord(inserted, userId, shouldFavorite), created: true };
   }
 
   async createGame(
     userId: string,
     input: CreateGameInput,
   ): Promise<{ game: GameRecord; created: boolean }> {
+    if (input.isFavorite === true) {
+      return this.db.transaction((tx) => this.createGameWithDb(tx, userId, input));
+    }
     return this.createGameWithDb(this.db, userId, input);
   }
 
@@ -279,16 +309,43 @@ export class GamesService implements GamesPublicApi {
 
   async listGames(
     userId: string,
-    options: { limit: number; offset: number; mode?: string },
+    options: { limit: number; offset: number; mode?: string; favoritesOnly?: boolean },
   ): Promise<{ games: GameRecord[]; total: number }> {
     const participantClause = or(eq(games.userId, userId), eq(games.opponentUserId, userId));
     const whereClause = options.mode
       ? and(participantClause, eq(games.mode, options.mode))
       : participantClause;
+    const favoriteJoinCondition = and(
+      eq(gameFavorites.gameId, games.id),
+      eq(gameFavorites.userId, userId),
+    );
+
+    if (options.favoritesOnly) {
+      const rows = await this.db
+        .select({ game: games })
+        .from(games)
+        .innerJoin(gameFavorites, favoriteJoinCondition)
+        .where(whereClause)
+        .orderBy(desc(games.playedAt), desc(games.createdAt))
+        .limit(options.limit)
+        .offset(options.offset);
+
+      const [totalRow] = await this.db
+        .select({ value: count() })
+        .from(games)
+        .innerJoin(gameFavorites, favoriteJoinCondition)
+        .where(whereClause);
+
+      return {
+        games: rows.map((row) => toGameRecord(row.game, userId, true)),
+        total: Number(totalRow?.value ?? 0),
+      };
+    }
 
     const rows = await this.db
-      .select()
+      .select({ game: games, favoriteGameId: gameFavorites.gameId })
       .from(games)
+      .leftJoin(gameFavorites, favoriteJoinCondition)
       .where(whereClause)
       .orderBy(desc(games.playedAt), desc(games.createdAt))
       .limit(options.limit)
@@ -300,15 +357,19 @@ export class GamesService implements GamesPublicApi {
       .where(whereClause);
 
     return {
-      games: rows.map((row) => toGameRecord(row, userId)),
+      games: rows.map((row) => toGameRecord(row.game, userId, Boolean(row.favoriteGameId))),
       total: Number(totalRow?.value ?? 0),
     };
   }
 
   async getGame(userId: string, gameId: string): Promise<GameRecord> {
     const [row] = await this.db
-      .select()
+      .select({ game: games, favoriteGameId: gameFavorites.gameId })
       .from(games)
+      .leftJoin(
+        gameFavorites,
+        and(eq(gameFavorites.gameId, games.id), eq(gameFavorites.userId, userId)),
+      )
       .where(
         and(
           eq(games.id, gameId),
@@ -321,7 +382,31 @@ export class GamesService implements GamesPublicApi {
       throw new NotFoundError('Game not found', 'GAME_NOT_FOUND');
     }
 
-    return toGameRecord(row, userId);
+    return toGameRecord(row.game, userId, Boolean(row.favoriteGameId));
+  }
+
+  async setFavorite(
+    userId: string,
+    gameId: string,
+    isFavorite: boolean,
+  ): Promise<{ gameId: string; isFavorite: boolean }> {
+    const hasAccess = await this.verifyGameOwnership(gameId, userId);
+    if (!hasAccess) {
+      throw new NotFoundError('Game not found', 'GAME_NOT_FOUND');
+    }
+
+    if (isFavorite) {
+      await this.db
+        .insert(gameFavorites)
+        .values({ userId, gameId })
+        .onConflictDoNothing();
+    } else {
+      await this.db
+        .delete(gameFavorites)
+        .where(and(eq(gameFavorites.userId, userId), eq(gameFavorites.gameId, gameId)));
+    }
+
+    return { gameId, isFavorite };
   }
 
   async deleteGame(userId: string, gameId: string): Promise<void> {

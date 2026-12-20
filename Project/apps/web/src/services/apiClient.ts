@@ -4,6 +4,7 @@ import type {
   PublicUser,
   SharedReviewResponseDto,
   StoredReviewRecordDto,
+  ToggleGameFavoriteResponseDto,
 } from '@chess/contracts';
 import type { BasicGameReview } from '@chess/review-core';
 import type { SharedHolisticAiReport } from './aiCoach';
@@ -41,6 +42,7 @@ export interface CreateRemoteGameInput {
   source?: 'local' | 'lichess' | 'chesscom' | 'online';
   humanColor?: 'w' | 'b' | null;
   botElo?: number | null;
+  isFavorite?: boolean;
   playedAt?: string;
 }
 
@@ -215,9 +217,26 @@ export const apiClient = {
     );
   },
 
-  async listGames(limit = 50, offset = 0) {
+  async listGames(limit = 50, offset = 0, options?: { favoritesOnly?: boolean }) {
+    const params = new URLSearchParams({
+      limit: String(limit),
+      offset: String(offset),
+    });
+    if (options?.favoritesOnly) {
+      params.set('favoritesOnly', 'true');
+    }
     return requestJson<{ games: ApiGame[]; total: number }>(
-      `/api/games?limit=${limit}&offset=${offset}`,
+      `/api/games?${params.toString()}`,
+    );
+  },
+
+  async setGameFavorite(id: string, isFavorite: boolean) {
+    return requestJson<ToggleGameFavoriteResponseDto>(
+      `/api/games/${encodeURIComponent(id)}/favorite`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ isFavorite }),
+      },
     );
   },
 

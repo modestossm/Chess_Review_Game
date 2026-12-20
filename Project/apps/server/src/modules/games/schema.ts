@@ -1,5 +1,14 @@
 import { desc, sql } from 'drizzle-orm';
-import { index, integer, pgSchema, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import {
+  index,
+  integer,
+  pgSchema,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
 
 export const gamesSchema = pgSchema('games');
 
@@ -34,5 +43,20 @@ export const games = gamesSchema.table(
     uniqueIndex('idx_games_match_id')
       .on(table.matchId)
       .where(sql`${table.matchId} IS NOT NULL`),
+  ],
+);
+
+export const gameFavorites = gamesSchema.table(
+  'game_favorites',
+  {
+    userId: uuid('user_id').notNull(),
+    gameId: uuid('game_id')
+      .notNull()
+      .references(() => games.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.gameId] }),
+    index('idx_game_favorites_user_created').on(table.userId, desc(table.createdAt)),
   ],
 );

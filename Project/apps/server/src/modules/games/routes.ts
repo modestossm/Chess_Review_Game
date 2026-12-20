@@ -15,6 +15,7 @@ const createGameSchema = z.object({
   source: z.enum(['local', 'lichess', 'chesscom', 'online']).optional(),
   humanColor: z.enum(['w', 'b']).nullable().optional(),
   botElo: z.number().int().min(100).max(4000).nullable().optional(),
+  isFavorite: z.boolean().optional(),
   playedAt: z.string().optional(),
 });
 
@@ -26,6 +27,14 @@ const listGamesQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50),
   offset: z.coerce.number().int().min(0).default(0),
   mode: z.string().min(1).max(40).optional(),
+  favoritesOnly: z
+    .union([z.boolean(), z.enum(['true', 'false', '1', '0'])])
+    .transform((value) => value === true || value === 'true' || value === '1')
+    .optional(),
+});
+
+const setFavoriteSchema = z.object({
+  isFavorite: z.boolean(),
 });
 
 const gameIdParamsSchema = z.object({
@@ -63,6 +72,14 @@ export function registerGamesRoutes(
     const params = gameIdParamsSchema.parse(request.params);
     const game = await service.getGame(authUser.id, params.id);
     return reply.status(200).send({ game });
+  });
+
+  app.patch('/api/games/:id/favorite', { preHandler: [authenticate] }, async (request, reply) => {
+    const authUser = requireAuthUser(request);
+    const params = gameIdParamsSchema.parse(request.params);
+    const body = setFavoriteSchema.parse(request.body);
+    const result = await service.setFavorite(authUser.id, params.id, body.isFavorite);
+    return reply.status(200).send(result);
   });
 
   app.delete('/api/games/:id', { preHandler: [authenticate] }, async (request, reply) => {

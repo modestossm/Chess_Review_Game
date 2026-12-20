@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { games } from '../modules/games/schema.js';
 import { createTestContext, type TestContext } from './testDb.js';
 
 const sampleReviewPayload = {
@@ -319,5 +320,178 @@ describe('Games, Cached Reviews, Sharing & Cross-User Authorization', () => {
       headers: { authorization: `Bearer ${userA.accessToken}` },
     });
     expect(aGetAfterDelete.statusCode).toBe(404);
+  });
+
+  it('toggles favorites per user, filters favoritesOnly, enforces authz, and isolates shared online games', async () => {
+    const playerA = await registerUser(ctx, 'fav-a@example.com', 'Fav A');
+    const playerB = await registerUser(ctx, 'fav-b@example.com', 'Fav B');
+    const outsider = await registerUser(ctx, 'fav-c@example.com', 'Outsider');
+
+    // Create a game already favorited offline
+    const createdFavRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/games',
+      headers: { authorization: `Bearer ${playerA.accessToken}` },
+      payload: {
+        clientId: 'fav-local-1',
+        white: 'Fav A',
+        black: 'Bot 600',
+        result: '1-0',
+        pgn: '1. e4 e5 1-0',
+        startingFen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+        finalFen: 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2',
+        mode: 'bot',
+        isFavorite: true,
+      },
+    });
+    expect(createdFavRes.statusCode).toBe(201);
+    const createdFav = (createdFavRes.json() as { game: { id: string; isFavorite: boolean } }).game;
+    expect(createdFav.isFavorite).toBe(true);
+
+    // Create a second non-favorite game
+    const createdNormalRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/games',
+      headers: { authorization: `Bearer ${playerA.accessToken}` },
+      payload: {
+        clientId: 'fav-local-2',
+        white: 'Fav A',
+        black: 'Bot 800',
+        result: '0-1',
+        pgn: '1. d4 d5 0-1',
+        startingFen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+        finalFen: 'rnbqkbnr/ppp1pppp/8/3p4/3P4/8/PPP1PPPP/RNBQKBNR w KQkq - 0 2',
+        mode: 'bot',
+      },
+    });
+    expect(createdNormalRes.statusCode).toBe(201);
+    const createdNormal = (
+      createdNormalRes.json() as { game: { id: string; isFavorite: boolean } }
+    ).game;
+    expect(createdNormal.isFavorite).toBe(false);
+
+    // Filter favoritesOnly=true returns only the favorited game
+    const favOnlyRes = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/games?favoritesOnly=true',
+      headers: { authorization: `Bearer ${playerA.accessToken}` },
+    });
+    expect(favOnlyRes.statusCode).toBe(200);
+    const favOnlyBody = favOnlyRes.json() as {
+      games: Array<{ id: string; isFavorite: boolean }>;
+      total: number;
+    };
+    expect(favOnlyBody.total).toBe(1);
+    expect(favOnlyBody.games.map((g) => g.id)).toEqual([createdFav.id]);
+    expect(favOnlyBody.games[0]?.isFavorite).toBe(true);
+
+    // favoritesOnly=false returns all games (guards against Boolean("false") === true bug)
+    const favFalseRes = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/games?favoritesOnly=false',
+      headers: { authorization: `Bearer ${playerA.accessToken}` },
+    });
+    expect(favFalseRes.statusCode).toBe(200);
+    expect((favFalseRes.json() as { total: number }).total).toBe(2);
+
+    // Outsider cannot favorite playerA's game
+    const outsiderPatch = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/games/${createdNormal.id}/favorite`,
+      headers: { authorization: `Bearer ${outsider.accessToken}` },
+      payload: { isFavorite: true },
+    });
+    expect(outsiderPatch.statusCode).toBe(404);
+
+    // Player A toggles favorite ON then OFF
+    const patchOn = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/games/${createdNormal.id}/favorite`,
+      headers: { authorization: `Bearer ${playerA.accessToken}` },
+      payload: { isFavorite: true },
+    });
+    expect(patchOn.statusCode).toBe(200);
+    expect(patchOn.json()).toEqual({ gameId: createdNormal.id, isFavorite: true });
+
+    const getAfterOn = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/games/${createdNormal.id}`,
+      headers: { authorization: `Bearer ${playerA.accessToken}` },
+    });
+    expect((getAfterOn.json() as { game: { isFavorite: boolean } }).game.isFavorite).toBe(true);
+
+    const patchOff = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/games/${createdNormal.id}/favorite`,
+      headers: { authorization: `Bearer ${playerA.accessToken}` },
+      payload: { isFavorite: false },
+    });
+    expect(patchOff.statusCode).toBe(200);
+    expect(patchOff.json()).toEqual({ gameId: createdNormal.id, isFavorite: false });
+
+    // Shared online game between playerA (white) and playerB (black)
+    const [onlineRow] = await ctx.db
+      .insert(games)
+      .values({
+        userId: playerA.user.id,
+        opponentUserId: playerB.user.id,
+        white: 'Fav A',
+        black: 'Fav B',
+        result: '1/2-1/2',
+        pgn: '1. e4 e5 1/2-1/2',
+        startingFen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+        finalFen: 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2',
+        mode: 'online',
+        source: 'online',
+        humanColor: 'w',
+      })
+      .returning();
+    expect(onlineRow).toBeTruthy();
+
+    // Player A favorites the online game -> Player B still sees isFavorite=false
+    const aFavOnline = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/games/${onlineRow!.id}/favorite`,
+      headers: { authorization: `Bearer ${playerA.accessToken}` },
+      payload: { isFavorite: true },
+    });
+    expect(aFavOnline.statusCode).toBe(200);
+
+    const bSeesOnline = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/games/${onlineRow!.id}`,
+      headers: { authorization: `Bearer ${playerB.accessToken}` },
+    });
+    expect(bSeesOnline.statusCode).toBe(200);
+    expect((bSeesOnline.json() as { game: { isFavorite: boolean } }).game.isFavorite).toBe(false);
+
+    // Player B favorites it, then Player A unfavorites it -> Player B retains isFavorite=true
+    const bFavOnline = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/games/${onlineRow!.id}/favorite`,
+      headers: { authorization: `Bearer ${playerB.accessToken}` },
+      payload: { isFavorite: true },
+    });
+    expect(bFavOnline.statusCode).toBe(200);
+
+    await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/games/${onlineRow!.id}/favorite`,
+      headers: { authorization: `Bearer ${playerA.accessToken}` },
+      payload: { isFavorite: false },
+    });
+
+    const aAfterUnfav = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/games/${onlineRow!.id}`,
+      headers: { authorization: `Bearer ${playerA.accessToken}` },
+    });
+    const bAfterAUnfav = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/games/${onlineRow!.id}`,
+      headers: { authorization: `Bearer ${playerB.accessToken}` },
+    });
+    expect((aAfterUnfav.json() as { game: { isFavorite: boolean } }).game.isFavorite).toBe(false);
+    expect((bAfterAUnfav.json() as { game: { isFavorite: boolean } }).game.isFavorite).toBe(true);
   });
 });
