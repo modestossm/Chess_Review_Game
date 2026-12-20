@@ -1,6 +1,5 @@
 import type { Color, PieceType } from '@chess/chess-core';
 import { usePlayerProfile } from '../contexts/PlayerAvatarContext';
-import { useBotPortrait } from '../features/bots/botPortraitStore';
 import { getBotAvatarUrl } from '../services/playerAvatar';
 import { CapturedPiecesStrip } from './CapturedPiecesStrip';
 import { Avatar } from './ui';
@@ -29,12 +28,11 @@ export function PlayerBar({
   botElo,
 }: PlayerBarProps) {
   const { playerAvatarUrl } = usePlayerProfile();
-  const botPortraitUrl = useBotPortrait(avatarKind === 'bot' ? botElo : undefined);
   const capturedColor: Color = color === 'w' ? 'b' : 'w';
 
   const avatarSrc =
     avatarKind === 'bot'
-      ? (botPortraitUrl ?? getBotAvatarUrl(botElo))
+      ? getBotAvatarUrl(botElo)
       : avatarKind === 'human'
         ? playerAvatarUrl
         : null;

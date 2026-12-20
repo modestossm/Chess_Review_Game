@@ -30,7 +30,7 @@ test.describe('Chess Review Game Stage 1 E2E', () => {
     // Bot portrait and read-only human player avatar slot during the match
     const botAvatar = page.getByTestId('bot-avatar-img');
     await expect(botAvatar).toBeVisible();
-    await expect(botAvatar).toHaveAttribute('src', /^(data:image\/|\/avatars\/bot-default\.png)/);
+    await expect(botAvatar).toHaveAttribute('src', /\/avatars\/bots\/bot-400\.webp$/);
 
     await expect(page.getByTestId('player-avatar-slot')).toBeVisible();
     await expect(page.getByTestId('player-avatar-input')).toHaveCount(0);
@@ -866,7 +866,7 @@ test.describe('Chess Review Game Stage 1 E2E', () => {
     // Bot portrait and read-only human player avatar slot during the match
     const botAvatar = page.getByTestId('bot-avatar-img');
     await expect(botAvatar).toBeVisible();
-    await expect(botAvatar).toHaveAttribute('src', /^(data:image\/|\/avatars\/bot-default\.png)/);
+    await expect(botAvatar).toHaveAttribute('src', /\/avatars\/bots\/bot-400\.webp$/);
 
     await expect(page.getByTestId('player-avatar-slot')).toBeVisible();
     await expect(page.getByTestId('player-avatar-input')).toHaveCount(0);

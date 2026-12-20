@@ -8,7 +8,8 @@ import type { PieceStyle } from '../../contexts/PieceStyleContext';
 import { useI18n } from '../../i18n/I18nContext';
 import { getBotAvatarUrl } from '../../services/playerAvatar';
 import { getBotVisualById } from '../bots/botCatalog';
-import { useBotPortrait } from '../bots/botPortraitStore';
+import { useBotVictories } from '../bots/botVictories';
+import { BotVictoryBadge } from '../bots/BotVictoryBadge';
 
 const BotSelectorModal = lazy(() => import('../bots/BotSelectorModal'));
 
@@ -54,9 +55,11 @@ export function PlaySetupCard({
 }: PlaySetupCardProps) {
   const { t } = useI18n();
   const [botModalOpen, setBotModalOpen] = useState(false);
+  const { victoriesByElo } = useBotVictories();
   const previewFlipped = mode === 'bot' ? colorChoice === 'b' : manualFlip;
   const botSpec = getBotVisualById(selectedBotId);
-  const botPortraitUrl = useBotPortrait(activeProfile.elo) ?? getBotAvatarUrl(activeProfile.elo);
+  const activeBotWins = victoriesByElo[activeProfile.elo] ?? 0;
+  const botPortraitUrl = getBotAvatarUrl(activeProfile.elo);
   const botsCopyMap = t.play.botSelector.bots as Record<string, { name: string; tagline: string }>;
   const activeBotCopy = botsCopyMap[botSpec.id] ?? { name: botSpec.code, tagline: '' };
 
@@ -181,6 +184,17 @@ export function PlaySetupCard({
                     </span>
                     {botSpec.isFinalBoss && (
                       <Flame className="w-3.5 h-3.5 text-red-500 shrink-0" />
+                    )}
+                    {activeBotWins > 0 && (
+                      <BotVictoryBadge
+                        wins={activeBotWins}
+                        variant="inline"
+                        testId="setup-bot-victory-badge"
+                        title={t.play.botSelector.defeatedTooltip.replace(
+                          '{count}',
+                          String(activeBotWins),
+                        )}
+                      />
                     )}
                   </div>
                   <div className="flex items-center gap-2">

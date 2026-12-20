@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Flame, ShieldAlert, Swords } from 'lucide-react';
+import { Check, Crown, Flame, ShieldAlert, Swords } from 'lucide-react';
 import type { BotProfile } from '@chess/engine-adapter';
 import { Button, Modal } from '../../components/ui';
 import { useI18n } from '../../i18n/I18nContext';
@@ -10,7 +10,8 @@ import {
   type BotFilterGroup,
   type BotVisualSpec,
 } from './botCatalog';
-import { useAllBotPortraits } from './botPortraitStore';
+import { useBotVictories } from './botVictories';
+import { BotVictoryBadge } from './BotVictoryBadge';
 import { BotThreeStage } from './three/BotThreeStage';
 
 interface BotSelectorModalProps {
@@ -29,7 +30,7 @@ export default function BotSelectorModal({
   onClose,
 }: BotSelectorModalProps) {
   const { t } = useI18n();
-  const portraits = useAllBotPortraits();
+  const { victoriesByElo, defeatedCount, totalBots } = useBotVictories();
   const [filter, setFilter] = useState<BotFilterGroup>('all');
   const [focusedId, setFocusedId] = useState<string>(selectedBotId);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -100,26 +101,49 @@ export default function BotSelectorModal({
       }
       bodyClassName="p-0 flex flex-col min-h-0 overflow-hidden"
     >
-      {/* Compact tier filter strip */}
-      <div className="shrink-0 flex items-center gap-1.5 px-3 sm:px-4 py-2 border-b border-line-subtle bg-surface-subtle/70 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {FILTER_KEYS.map((key) => {
-          const active = filter === key;
-          return (
-            <button
-              key={key}
-              type="button"
-              data-testid={`bot-filter-${key}`}
-              onClick={() => setFilter(key)}
-              className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                active
-                  ? 'bg-emerald-700 dark:bg-emerald-600 text-white'
-                  : 'bg-surface-card border border-line-subtle text-stone-600 dark:text-stone-300 hover:bg-surface-inset'
-              }`}
-            >
-              {t.play.botSelector.filters[key]}
-            </button>
-          );
-        })}
+      {/* Compact tier filter strip + defeated progress */}
+      <div className="shrink-0 flex items-center justify-between gap-2 px-3 sm:px-4 py-2 border-b border-line-subtle bg-surface-subtle/70">
+        <div className="flex items-center gap-1.5 min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {FILTER_KEYS.map((key) => {
+            const active = filter === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                data-testid={`bot-filter-${key}`}
+                onClick={() => setFilter(key)}
+                className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-emerald-700 dark:bg-emerald-600 text-white'
+                    : 'bg-surface-card border border-line-subtle text-stone-600 dark:text-stone-300 hover:bg-surface-inset'
+                }`}
+              >
+                {t.play.botSelector.filters[key]}
+              </button>
+            );
+          })}
+        </div>
+
+        <div
+          data-testid="bot-defeated-progress"
+          title={t.play.botSelector.defeatedProgressTitle
+            .replace('{done}', String(defeatedCount))
+            .replace('{total}', String(totalBots))}
+          className="shrink-0 flex items-center gap-2 pl-2 border-l border-line-subtle"
+        >
+          <span className="inline-flex items-center justify-center gap-1 font-mono text-xs font-semibold tabular-nums leading-none text-stone-700 dark:text-stone-200">
+            <Crown className="w-3.5 h-3.5 shrink-0 block text-amber-500 dark:text-amber-400" strokeWidth={2.2} />
+            <span className="leading-none">
+              {defeatedCount}/{totalBots}
+            </span>
+          </span>
+          <div className="hidden sm:block w-16 h-1.5 rounded-full bg-surface-inset overflow-hidden">
+            <div
+              className="h-full rounded-full bg-amber-400/90 transition-all duration-300"
+              style={{ width: `${Math.round((defeatedCount / Math.max(1, totalBots)) * 100)}%` }}
+            />
+          </div>
+        </div>
       </div>
 
       {/* Main split body: Left/Top Live 3D Three.js Stage + Right/Bottom 14-Bot Roster Grid */}
@@ -128,7 +152,6 @@ export default function BotSelectorModal({
         <div className="shrink-0 lg:shrink lg:h-full flex flex-col gap-2 lg:gap-2.5 p-2.5 sm:p-3 lg:p-4 border-b lg:border-b-0 lg:border-r border-line-subtle bg-surface-subtle/40">
           <BotThreeStage
             spec={stageSpec}
-            fallbackPortraitUrl={portraits[stageSpec.elo]}
             className="h-[156px] sm:h-[195px] lg:h-auto lg:flex-1 lg:min-h-[260px]"
           />
 
@@ -144,6 +167,17 @@ export default function BotSelectorModal({
                     {tierLabel(stageSpec.tierKey)}
                     {stageSpec.isFinalBoss ? ` · ${t.play.botSelector.finalBossBadge}` : ''}
                   </span>
+                  {(victoriesByElo[stageSpec.elo] ?? 0) > 0 && (
+                    <BotVictoryBadge
+                      wins={victoriesByElo[stageSpec.elo]!}
+                      variant="inline"
+                      testId="bot-stage-victory-badge"
+                      title={t.play.botSelector.defeatedTooltip.replace(
+                        '{count}',
+                        String(victoriesByElo[stageSpec.elo]!),
+                      )}
+                    />
+                  )}
                 </div>
                 <h3
                   data-testid="bot-stage-name"
@@ -196,9 +230,10 @@ export default function BotSelectorModal({
             >
               {visibleBots.map((spec) => {
                 const copy = getBotCopy(spec);
-                const portrait = portraits[spec.elo];
                 const isSelected = spec.id === focusedId;
                 const isBossCard = spec.isBoss;
+                const wins = victoriesByElo[spec.elo] ?? 0;
+                const defeated = wins > 0;
 
                 return (
                   <button
@@ -216,26 +251,17 @@ export default function BotSelectorModal({
                     } ${
                       isSelected
                         ? 'ring-2 ring-emerald-500 border-emerald-500/80 shadow-lg'
-                        : spec.cardBorderClass
+                        : defeated
+                          ? 'border-amber-400/50 hover:border-amber-300/80 shadow-[0_0_0_1px_rgba(251,191,36,0.14)]'
+                          : spec.cardBorderClass
                     }`}
                   >
-                    {/* Portrait snapshot rendered via shared offscreen Three.js studio */}
-                    {portrait ? (
-                      <img
-                        src={portrait}
-                        alt={`${copy.name} (${spec.elo} Elo)`}
-                        className="absolute inset-0 w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
-                      />
-                    ) : (
-                      <div
-                        className="absolute inset-0 flex items-center justify-center animate-pulse"
-                        style={{
-                          background: `linear-gradient(180deg, ${spec.palette.bgHexTop}, ${spec.palette.bgHexBottom})`,
-                        }}
-                      >
-                        <span className="text-xs font-semibold text-stone-300">{copy.name}</span>
-                      </div>
-                    )}
+                    <img
+                      src={spec.avatarUrl}
+                      alt={`${copy.name} (${spec.elo} Elo)`}
+                      loading="lazy"
+                      className="absolute inset-0 w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
+                    />
 
                     {/* Top vignette + Bot Name, Elo & Tier Pill */}
                     <div className="absolute inset-x-0 top-0 p-2 bg-gradient-to-b from-black/85 via-black/45 to-transparent flex items-start justify-between gap-1.5">
@@ -254,10 +280,27 @@ export default function BotSelectorModal({
                       </span>
                     </div>
 
-                    {/* Bottom vignette + Boss tagline / Selected check */}
-                    {(isBossCard || isSelected) && (
-                      <div className="absolute inset-x-0 bottom-0 p-2 bg-gradient-to-t from-black/80 via-black/35 to-transparent flex items-end justify-between gap-1.5">
-                        <div className="min-w-0">
+                    {/* Bottom overlay: translucent gold crown pill when defeated, boss tagline, selected check */}
+                    {(defeated || isBossCard || isSelected) && (
+                      <div
+                        className={`absolute inset-x-0 bottom-0 p-2 flex items-end justify-between gap-1.5 ${
+                          isBossCard
+                            ? 'bg-gradient-to-t from-black/80 via-black/35 to-transparent'
+                            : ''
+                        }`}
+                      >
+                        <div className="min-w-0 flex items-center gap-1.5">
+                          {defeated && (
+                            <BotVictoryBadge
+                              wins={wins}
+                              variant="overlay"
+                              testId={`bot-defeated-badge-${spec.id}`}
+                              title={t.play.botSelector.defeatedTooltip.replace(
+                                '{count}',
+                                String(wins),
+                              )}
+                            />
+                          )}
                           {isBossCard && (
                             <p className="text-[10px] sm:text-[11px] text-stone-200/95 truncate">
                               {copy.tagline}
@@ -271,6 +314,13 @@ export default function BotSelectorModal({
                         )}
                       </div>
                     )}
+
+                    {defeated && (
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-amber-400/55"
+                      />
+                    )}
                   </button>
                 );
               })}
@@ -281,13 +331,11 @@ export default function BotSelectorModal({
           <div className="shrink-0 flex items-center justify-between gap-3 px-3 sm:px-4 py-2.5 border-t border-line-subtle bg-surface-card">
             <div className="min-w-0 flex items-center gap-2">
               <div className="w-8 h-8 rounded-lg overflow-hidden border border-line-strong bg-[#151412] shrink-0">
-                {portraits[committedSpec.elo] && (
-                  <img
-                    src={portraits[committedSpec.elo]}
-                    alt={committedCopy.name}
-                    className="w-full h-full object-cover"
-                  />
-                )}
+                <img
+                  src={committedSpec.avatarUrl}
+                  alt={committedCopy.name}
+                  className="w-full h-full object-cover"
+                />
               </div>
               <div className="min-w-0 leading-tight">
                 <p className="text-xs sm:text-sm font-semibold text-stone-900 dark:text-stone-100 truncate">

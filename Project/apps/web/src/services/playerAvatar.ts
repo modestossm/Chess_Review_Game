@@ -1,4 +1,4 @@
-import { getCachedBotPortrait } from '../features/bots/botPortraitStore';
+import { BOT_CATALOG } from '../features/bots/botCatalog';
 import {
   readJsonStorage,
   readStorage,
@@ -48,14 +48,12 @@ export function savePlayerProfile(profile: PlayerProfile): void {
 
 export const DEFAULT_BOT_AVATAR_URL = '/avatars/bot-default.png';
 
-export const BOT_AVATAR_BY_ELO: Partial<Record<number, string>> = {};
+export const BOT_AVATAR_BY_ELO: Partial<Record<number, string>> = Object.fromEntries(
+  BOT_CATALOG.map((spec) => [spec.elo, spec.avatarUrl]),
+);
 
 export function getBotAvatarUrl(elo?: number): string {
   if (elo !== undefined) {
-    const cached = getCachedBotPortrait(elo);
-    if (cached) {
-      return cached;
-    }
     const specific = BOT_AVATAR_BY_ELO[elo];
     if (specific) {
       return specific;

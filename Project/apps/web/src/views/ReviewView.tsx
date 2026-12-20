@@ -33,9 +33,9 @@ import {
 } from '../components/ReviewStatsCard';
 import type { StudyLabLaunchRequest } from '../components/StudyBoardModal';
 import { Card, hasOpenModal } from '../components/ui';
+import { UnfavoriteConfirmModal } from '../components/UnfavoriteConfirmModal';
 import { useAuth } from '../contexts/AuthContext';
 import { usePlayerProfile } from '../contexts/PlayerAvatarContext';
-import { useBotPortrait } from '../features/bots/botPortraitStore';
 import { RetryPanel, ReviewModals } from '../features/review/ReviewModals';
 import { ReviewToolbar } from '../features/review/ReviewToolbar';
 import { useRetryAlternative } from '../features/review/useRetryAlternative';
@@ -49,7 +49,7 @@ import { apiClient } from '../services/apiClient';
 import { getBotAvatarUrl } from '../services/playerAvatar';
 import { soundService } from '../services/sound';
 import { updateGameSyncMeta, type StoredGame } from '../services/storage';
-import { syncReviewSaved } from '../services/syncService';
+import { syncGameFavorite, syncReviewSaved } from '../services/syncService';
 import { downloadTextFile, uciToBoardArrow } from '../utils/chessDisplay';
 
 interface ReviewViewProps {
@@ -100,6 +100,7 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
   const [statsModalOpen, setStatsModalOpen] = useState(false);
   const [analysisSettingsOpen, setAnalysisSettingsOpen] = useState(false);
   const [aiModalOpen, setAiModalOpen] = useState(false);
+  const [confirmUnfavoriteOpen, setConfirmUnfavoriteOpen] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<ReviewCategoryFilter | null>(null);
   const [sequencePlayback, setSequencePlayback] = useState<SequencePlaybackState | null>(null);
   const prevSoundPlyRef = useRef(0);
@@ -138,6 +139,7 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
     setShareModalOpen(false);
     setIncludeAiInShare(false);
     setStudyLabRequest(null);
+    setConfirmUnfavoriteOpen(false);
   }, [game.id, game.moves.length, game.review]);
 
   const currentFenBeforeRetry = useMemo(() => {
@@ -467,6 +469,29 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
     downloadTextFile(`review-${game.id}.pgn`, pgnText, 'application/x-chess-pgn;charset=utf-8');
   };
 
+  const applyFavorite = (nextFavorite: boolean) => {
+    onGameUpdated({ ...game, isFavorite: nextFavorite });
+    void syncGameFavorite(game, nextFavorite, Boolean(user)).then((synced) => {
+      if (synced.remoteId && synced.remoteId !== game.remoteId) {
+        onGameUpdated({
+          ...game,
+          isFavorite: nextFavorite,
+          remoteId: synced.remoteId,
+          syncedAt: synced.syncedAt,
+        });
+      }
+    });
+  };
+
+  const handleToggleFavorite = () => {
+    if (readOnlyShared) return;
+    if (game.isFavorite) {
+      setConfirmUnfavoriteOpen(true);
+      return;
+    }
+    applyFavorite(true);
+  };
+
   const handlePublishShare = async () => {
     if (!review || !user || readOnlyShared) return;
     setShareBusy(true);
@@ -509,22 +534,18 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
     }
   };
 
-  const reviewBotPortraitUrl = useBotPortrait(game.mode === 'bot' ? game.botElo : undefined);
-
   const getReviewPlayerAvatarUrl = useCallback(
     (c: Color): string | null => {
       if (game.mode === 'bot') {
         const human = game.humanColor ?? 'w';
-        return c === human
-          ? playerAvatarUrl
-          : (reviewBotPortraitUrl ?? getBotAvatarUrl(game.botElo));
+        return c === human ? playerAvatarUrl : getBotAvatarUrl(game.botElo);
       }
       if (game.mode === 'pass-and-play') {
         return c === 'w' ? playerAvatarUrl : null;
       }
       return null;
     },
-    [game.botElo, game.humanColor, game.mode, playerAvatarUrl, reviewBotPortraitUrl],
+    [game.botElo, game.humanColor, game.mode, playerAvatarUrl],
   );
 
   const topColor: Color = flipped ? 'w' : 'b';
@@ -620,6 +641,7 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
             readOnlyShared={readOnlyShared}
             isAuthenticated={Boolean(user)}
             isDesktopReview={isDesktopReview}
+            isFavorite={Boolean(game.isFavorite)}
             hasReview={Boolean(review)}
             analyzing={analyzing}
             movesCount={game.moves.length}
@@ -629,6 +651,7 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
             shareBusy={shareBusy}
             shareCopied={shareCopied}
             aiConfig={ai.aiConfig}
+            onToggleFavorite={handleToggleFavorite}
             onOpenMovesModal={() => setMovesModalOpen(true)}
             onOpenStatsModal={() => setStatsModalOpen(true)}
             onSelectReviewTab={(tab) => {
@@ -889,6 +912,14 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
         onSaveAiConfig={ai.setAiConfig}
         onSelectPly={selectPlyClean}
         onSelectCategoryFilter={handleSelectCategoryFilter}
+      />
+      <UnfavoriteConfirmModal
+        game={confirmUnfavoriteOpen ? game : null}
+        onCancel={() => setConfirmUnfavoriteOpen(false)}
+        onConfirm={() => {
+          setConfirmUnfavoriteOpen(false);
+          applyFavorite(false);
+        }}
       />
     </div>
   );

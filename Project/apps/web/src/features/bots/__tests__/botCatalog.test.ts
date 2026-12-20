@@ -7,9 +7,8 @@ import {
   getBotVisualById,
   matchesBotFilter,
 } from '../botCatalog';
-import { setCachedBotPortrait } from '../botPortraitStore';
 
-describe('botCatalog & botPortraitStore', () => {
+describe('botCatalog & bot avatars', () => {
   it('covers every BOT_PROFILES entry 1:1 with strictly increasing threatLevel', () => {
     expect(BOT_CATALOG).toHaveLength(BOT_PROFILES.length);
     for (let i = 0; i < BOT_PROFILES.length; i += 1) {
@@ -18,6 +17,7 @@ describe('botCatalog & botPortraitStore', () => {
       expect(visual.id).toBe(profile.id);
       expect(visual.elo).toBe(profile.elo);
       expect(visual.tierKey).toBe(profile.tierKey);
+      expect(visual.avatarUrl).toBe(`/avatars/bots/bot-${profile.elo}.webp`);
       if (i > 0) {
         expect(visual.threatLevel).toBeGreaterThan(BOT_CATALOG[i - 1]!.threatLevel);
       }
@@ -33,9 +33,9 @@ describe('botCatalog & botPortraitStore', () => {
     expect(getBotVisualByElo(1200)?.archetype).toBe('steampunk');
   });
 
-  it('propagates rendered 3D portrait snapshots through getBotAvatarUrl', () => {
-    const sampleUrl = 'data:image/webp;base64,AAAA';
-    setCachedBotPortrait(2800, sampleUrl);
-    expect(getBotAvatarUrl(2800)).toBe(sampleUrl);
+  it('resolves every bot Elo to its dedicated WebP portrait via getBotAvatarUrl', () => {
+    expect(getBotAvatarUrl(100)).toBe('/avatars/bots/bot-100.webp');
+    expect(getBotAvatarUrl(2800)).toBe('/avatars/bots/bot-2800.webp');
+    expect(getBotAvatarUrl(undefined)).toBe('/avatars/bot-default.png');
   });
 });

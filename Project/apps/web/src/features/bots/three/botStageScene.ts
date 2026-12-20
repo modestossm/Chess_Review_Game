@@ -1,44 +1,121 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { BotVisualSpec } from '../botCatalog';
-import { buildBotBust, type BotRig } from './botBustBuilder';
-import {
-  createGradientBackdropTexture,
-  createSoftParticleTexture,
-  disposeObject3D,
-  getCameraPlacement,
-} from './disposeObject3D';
+import { createSoftParticleTexture, disposeObject3D } from './disposeObject3D';
+
+const LIVING_PORTRAIT_VERTEX = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const LIVING_PORTRAIT_FRAGMENT = /* glsl */ `
+  uniform sampler2D uMap;
+  uniform float uHasMap;
+  uniform float uTime;
+  uniform vec2 uPointer;
+  uniform vec2 uPlaneAspect;
+  uniform float uTexAspect;
+  uniform vec3 uGlowColor;
+  uniform float uThreat;
+  uniform float uScanline;
+  uniform float uHeatShimmer;
+
+  varying vec2 vUv;
+
+  vec2 coverUv(vec2 uv, float planeAspect, float texAspect) {
+    vec2 s = vec2(1.0);
+    if (planeAspect > texAspect) {
+      s.y = texAspect / planeAspect;
+    } else {
+      s.x = planeAspect / texAspect;
+    }
+    return (uv - 0.5) * s + 0.5;
+  }
+
+  void main() {
+    float planeAspect = max(0.25, uPlaneAspect.x / max(0.01, uPlaneAspect.y));
+    // Slight overscan (0.93) so breathing & parallax never expose edges
+    vec2 centered = (vUv - 0.5) * 0.93 + 0.5;
+    vec2 uv = coverUv(centered, planeAspect, max(0.25, uTexAspect));
+
+    // Organic idle breathing concentrated in torso/head area
+    float breathWave = sin(uTime * (1.45 + uThreat * 0.08));
+    float torsoMask = smoothstep(0.05, 0.45, uv.y) * smoothstep(0.96, 0.52, uv.y);
+    uv.y -= breathWave * 0.0085 * torsoMask;
+    uv.x += (uv.x - 0.5) * (-breathWave * 0.006 * torsoMask);
+
+    // Subtle 2.5D depth parallax shift driven by pointer (never rotates 360°)
+    float depthWeight = smoothstep(0.05, 0.85, 1.0 - length(uv - vec2(0.5, 0.48)));
+    uv -= uPointer * 0.018 * (0.45 + depthWeight * 0.55);
+
+    // Volcanic heat shimmer rising from bottom on Boss tiers (2400 & 2800)
+    if (uHeatShimmer > 0.01) {
+      float heatMask = smoothstep(0.75, 0.0, uv.y);
+      float shimmer = sin(uv.y * 28.0 - uTime * 5.2 + uv.x * 9.0) * 0.0028 * uHeatShimmer * heatMask;
+      uv.x += shimmer;
+    }
+
+    vec3 col = vec3(0.08, 0.08, 0.08);
+    if (uHasMap > 0.5) {
+      col = texture2D(uMap, clamp(uv, 0.002, 0.998)).rgb;
+    }
+
+    // Subtle moving metallic sheen across the portrait
+    float sweepPos = fract(uTime * 0.14) * 2.4 - 0.7;
+    float sheenAxis = (vUv.x * 0.85 + vUv.y * 0.45) - (uPointer.x * 0.15);
+    float sheen = exp(-pow((sheenAxis - sweepPos) * 5.5, 2.0)) * (0.045 + uThreat * 0.006);
+    col += uGlowColor * sheen;
+
+    // Subtle holographic scanlines for tactical/cyber bots (1600 / 2000)
+    if (uScanline > 0.01) {
+      float scan = sin(vUv.y * 190.0 - uTime * 4.0) * 0.5 + 0.5;
+      float band = exp(-pow((vUv.y - fract(-uTime * 0.22)) * 9.0, 2.0));
+      col += uGlowColor * (scan * 0.018 + band * 0.075) * uScanline;
+    }
+
+    // Dramatic bottom ember / rim under-glow that intensifies with Elo threat
+    float bottomGlow = smoothstep(0.58, 0.0, vUv.y);
+    float pulse = 0.72 + 0.28 * sin(uTime * (2.2 + uThreat * 0.25));
+    col += uGlowColor * bottomGlow * (0.035 + uThreat * 0.02) * pulse;
+
+    // Cinematic dark edge vignette for contrast with UI
+    float dist = length((vUv - 0.5) * vec2(1.15, 1.05));
+    float vig = smoothstep(0.95, 0.32, dist);
+    col *= mix(0.64, 1.04, vig);
+
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
 
 export class BotStageController {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
-  private readonly pmrem: THREE.PMREMGenerator;
-  private readonly envRT: THREE.WebGLRenderTarget;
-  private readonly ambientLight: THREE.AmbientLight;
-  private readonly keyLight: THREE.DirectionalLight;
-  private readonly rimLight: THREE.PointLight;
-  private readonly underLight: THREE.PointLight;
-  private readonly pedestalRingMat: THREE.MeshStandardMaterial;
+  private readonly textureLoader: THREE.TextureLoader;
+  private readonly textureCache = new Map<string, { tex: THREE.Texture; aspect: number }>();
+
+  private readonly portraitGroup: THREE.Group;
+  private readonly portraitMesh: THREE.Mesh;
+  private readonly portraitMat: THREE.ShaderMaterial;
+
   private readonly particleTex: THREE.CanvasTexture;
   private readonly particleGeo: THREE.BufferGeometry;
   private readonly particleMat: THREE.PointsMaterial;
   private readonly particlePositions: Float32Array;
   private readonly particleSpeeds: Float32Array;
-  private readonly particleCount = 72;
-  private readonly botAnchor: THREE.Group;
+  private readonly particlePhases: Float32Array;
+  private readonly particleCount = 78;
 
   private activeSpec: BotVisualSpec | null = null;
-  private activeRig: BotRig | null = null;
-  private bgTexture: THREE.CanvasTexture | null = null;
+  private width: number;
+  private height: number;
 
-  private targetYaw = 0;
-  private currentYaw = 0;
-  private targetPitch = 0;
-  private currentPitch = 0;
+  private targetPointerX = 0;
+  private targetPointerY = 0;
   private pointerX = 0;
   private pointerY = 0;
-  private isDragging = false;
 
   private rafId: number | null = null;
   private paused = false;
@@ -48,6 +125,9 @@ export class BotStageController {
   private lastTs = 0;
 
   constructor(canvas: HTMLCanvasElement, initialWidth: number, initialHeight: number) {
+    this.width = Math.max(1, initialWidth);
+    this.height = Math.max(1, initialHeight);
+
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
@@ -55,73 +135,48 @@ export class BotStageController {
       powerPreference: 'high-performance',
     });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    this.renderer.setSize(Math.max(1, initialWidth), Math.max(1, initialHeight), false);
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.setSize(this.width, this.height, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x131211);
 
-    this.pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.envRT = this.pmrem.fromScene(new RoomEnvironment(), 0.04);
-    this.scene.environment = this.envRT.texture;
+    this.camera = new THREE.PerspectiveCamera(34, this.width / this.height, 0.1, 20);
+    this.camera.position.set(0, 0, 3.2);
+    this.camera.lookAt(0, 0, 0);
 
-    this.camera = new THREE.PerspectiveCamera(
-      38,
-      Math.max(1, initialWidth) / Math.max(1, initialHeight),
-      0.1,
-      30,
-    );
+    this.textureLoader = new THREE.TextureLoader();
 
-    // Lighting rig
-    this.ambientLight = new THREE.AmbientLight(0xffffff, 0.45);
-    this.scene.add(this.ambientLight);
-
-    this.keyLight = new THREE.DirectionalLight(0xffffff, 1.9);
-    this.keyLight.position.set(2.4, 3.2, 2.8);
-    this.scene.add(this.keyLight);
-
-    this.rimLight = new THREE.PointLight(0x38bdf8, 6, 9);
-    this.rimLight.position.set(-2.1, 1.8, -1.7);
-    this.scene.add(this.rimLight);
-
-    this.underLight = new THREE.PointLight(0xff4500, 0, 6);
-    this.underLight.position.set(0, -0.35, 1.2);
-    this.scene.add(this.underLight);
-
-    // Sculpted hexagonal dark pedestal
-    const pedestalGroup = new THREE.Group();
-    const baseMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.06, 1.24, 0.22, 6),
-      new THREE.MeshStandardMaterial({
-        color: 0x1a1918,
-        metalness: 0.72,
-        roughness: 0.36,
-      }),
-    );
-    baseMesh.position.y = -0.14;
-    pedestalGroup.add(baseMesh);
-
-    this.pedestalRingMat = new THREE.MeshStandardMaterial({
-      color: 0x10b981,
-      emissive: 0x10b981,
-      emissiveIntensity: 1.4,
-      metalness: 0.4,
-      roughness: 0.3,
+    // 2.5D Living Portrait Plane
+    this.portraitGroup = new THREE.Group();
+    this.portraitMat = new THREE.ShaderMaterial({
+      vertexShader: LIVING_PORTRAIT_VERTEX,
+      fragmentShader: LIVING_PORTRAIT_FRAGMENT,
+      uniforms: {
+        uMap: { value: null },
+        uHasMap: { value: 0 },
+        uTime: { value: 0 },
+        uPointer: { value: new THREE.Vector2(0, 0) },
+        uPlaneAspect: { value: new THREE.Vector2(this.width, this.height) },
+        uTexAspect: { value: 1.0 },
+        uGlowColor: { value: new THREE.Color(0x38bdf8) },
+        uThreat: { value: 1.0 },
+        uScanline: { value: 0.0 },
+        uHeatShimmer: { value: 0.0 },
+      },
+      toneMapped: false,
     });
-    const ringMesh = new THREE.Mesh(new THREE.TorusGeometry(1.02, 0.025, 8, 6), this.pedestalRingMat);
-    ringMesh.rotation.x = Math.PI / 2;
-    ringMesh.position.y = -0.02;
-    pedestalGroup.add(ringMesh);
-    this.scene.add(pedestalGroup);
 
-    this.botAnchor = new THREE.Group();
-    this.scene.add(this.botAnchor);
+    this.portraitMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.portraitMat);
+    this.portraitGroup.add(this.portraitMesh);
+    this.scene.add(this.portraitGroup);
+    this.fitPortraitPlane();
 
-    // Ambient / volcanic particle system
+    // Multi-depth GPU particles floating in front of the portrait for real 3D parallax
     this.particleTex = createSoftParticleTexture();
     this.particlePositions = new Float32Array(this.particleCount * 3);
     this.particleSpeeds = new Float32Array(this.particleCount);
+    this.particlePhases = new Float32Array(this.particleCount);
     for (let i = 0; i < this.particleCount; i += 1) {
       this.resetParticle(i, true);
     }
@@ -129,10 +184,10 @@ export class BotStageController {
     this.particleGeo.setAttribute('position', new THREE.BufferAttribute(this.particlePositions, 3));
     this.particleMat = new THREE.PointsMaterial({
       color: 0xffffff,
-      size: 0.08,
+      size: 0.055,
       map: this.particleTex,
       transparent: true,
-      opacity: 0.5,
+      opacity: 0.45,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
@@ -144,13 +199,61 @@ export class BotStageController {
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   }
 
+  private fitPortraitPlane(): void {
+    const vFovRad = THREE.MathUtils.degToRad(this.camera.fov);
+    const visibleHeight = 2 * Math.tan(vFovRad / 2) * this.camera.position.z;
+    const visibleWidth = visibleHeight * this.camera.aspect;
+    // Slight overscan (1.1) so subtle 2.5D tilt never reveals edges
+    this.portraitMesh.scale.set(visibleWidth * 1.1, visibleHeight * 1.1, 1);
+    (this.portraitMat.uniforms.uPlaneAspect!.value as THREE.Vector2).set(this.width, this.height);
+  }
+
   private resetParticle(i: number, randomY: boolean): void {
-    const angle = Math.random() * Math.PI * 2;
-    const radius = 0.55 + Math.random() * 1.35;
-    this.particlePositions[i * 3] = Math.cos(angle) * radius;
-    this.particlePositions[i * 3 + 1] = randomY ? Math.random() * 2.4 - 0.1 : -0.15;
-    this.particlePositions[i * 3 + 2] = Math.sin(angle) * radius - 0.25;
-    this.particleSpeeds[i] = 0.18 + Math.random() * 0.42;
+    this.particlePositions[i * 3] = (Math.random() - 0.5) * 3.2;
+    this.particlePositions[i * 3 + 1] = randomY ? (Math.random() - 0.5) * 2.4 : -1.25;
+    this.particlePositions[i * 3 + 2] = 0.25 + Math.random() * 0.95;
+    this.particleSpeeds[i] = 0.14 + Math.random() * 0.36;
+    this.particlePhases[i] = Math.random() * Math.PI * 2;
+  }
+
+  private loadPortraitTexture(spec: BotVisualSpec): void {
+    const cached = this.textureCache.get(spec.avatarUrl);
+    if (cached) {
+      this.portraitMat.uniforms.uMap!.value = cached.tex;
+      this.portraitMat.uniforms.uHasMap!.value = 1;
+      this.portraitMat.uniforms.uTexAspect!.value = cached.aspect;
+      this.renderFrame(0);
+      return;
+    }
+
+    const requestedId = spec.id;
+    this.textureLoader.load(
+      spec.avatarUrl,
+      (tex) => {
+        if (this.disposed) {
+          tex.dispose();
+          return;
+        }
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.minFilter = THREE.LinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.generateMipmaps = false;
+        const img = tex.image as { width?: number; height?: number } | undefined;
+        const aspect = img && img.width && img.height ? img.width / img.height : spec.isBoss ? 1.83 : 1.0;
+        this.textureCache.set(spec.avatarUrl, { tex, aspect });
+
+        if (this.activeSpec?.id === requestedId) {
+          this.portraitMat.uniforms.uMap!.value = tex;
+          this.portraitMat.uniforms.uHasMap!.value = 1;
+          this.portraitMat.uniforms.uTexAspect!.value = aspect;
+          this.renderFrame(0);
+        }
+      },
+      undefined,
+      () => {
+        // Keep current fallback if texture fails
+      },
+    );
   }
 
   setBot(spec: BotVisualSpec): void {
@@ -158,53 +261,22 @@ export class BotStageController {
     if (this.activeSpec?.id === spec.id) return;
     this.activeSpec = spec;
 
-    if (this.activeRig) {
-      this.botAnchor.remove(this.activeRig.root);
-      disposeObject3D(this.activeRig.root);
-      this.activeRig = null;
-    }
+    this.scene.background = new THREE.Color(spec.palette.bgHexBottom);
+    (this.portraitMat.uniforms.uGlowColor!.value as THREE.Color).set(spec.glowHex);
+    this.portraitMat.uniforms.uThreat!.value = spec.threatLevel;
+    this.portraitMat.uniforms.uScanline!.value =
+      spec.archetype === 'stealth' ? 0.9 : spec.archetype === 'valkyr' ? 0.45 : 0.0;
+    this.portraitMat.uniforms.uHeatShimmer!.value = spec.isFinalBoss
+      ? 1.0
+      : spec.isBoss
+        ? 0.65
+        : 0.0;
 
-    const rig = buildBotBust(spec);
-    this.botAnchor.add(rig.root);
-    this.activeRig = rig;
-
-    // Gentle reset toward front-hero angle when switching bot
-    this.targetYaw = spec.isBoss ? -0.16 : 0.14;
-    this.targetPitch = 0;
-
-    // Backdrop gradient
-    if (this.bgTexture) {
-      this.bgTexture.dispose();
-    }
-    this.bgTexture = createGradientBackdropTexture(
-      spec.palette.bgHexTop,
-      spec.palette.bgHexBottom,
-      spec.glowHex,
-    );
-    this.scene.background = this.bgTexture;
-
-    // Lighting mood shifts by menace level
-    this.ambientLight.intensity = spec.threatLevel >= 8 ? 0.28 : 0.5;
-    this.keyLight.color.setHex(spec.palette.keyLight);
-    this.keyLight.intensity = spec.threatLevel >= 8 ? 1.65 : 1.95;
-
-    this.rimLight.color.setHex(spec.palette.rimLight);
-    this.rimLight.intensity = 4.5 + spec.threatLevel * 0.7;
-
-    this.underLight.color.setHex(spec.palette.accent);
-    this.underLight.intensity = spec.isFinalBoss ? 6.5 : spec.isBoss ? 4.5 : spec.threatLevel >= 7.5 ? 2.2 : 0.3;
-
-    this.pedestalRingMat.color.setHex(spec.palette.accent);
-    this.pedestalRingMat.emissive.setHex(spec.palette.accent);
-    this.pedestalRingMat.emissiveIntensity = 0.8 + spec.threatLevel * 0.18;
+    this.loadPortraitTexture(spec);
 
     this.particleMat.color.setHex(spec.palette.particle);
-    this.particleMat.opacity = 0.18 + spec.particleIntensity * 0.65;
-    this.particleMat.size = spec.isBoss ? 0.115 : 0.075;
-
-    const placement = getCameraPlacement(spec.cameraAngle);
-    this.camera.position.set(...placement.pos);
-    this.camera.lookAt(...placement.lookAt);
+    this.particleMat.opacity = 0.22 + spec.particleIntensity * 0.65;
+    this.particleMat.size = spec.isFinalBoss ? 0.085 : spec.isBoss ? 0.07 : 0.05;
 
     this.renderFrame(0);
     if (!this.paused && this.rafId === null) {
@@ -212,28 +284,24 @@ export class BotStageController {
     }
   }
 
-  rotateBy(deltaX: number, deltaY: number): void {
-    this.isDragging = true;
-    this.targetYaw += deltaX * 0.011;
-    this.targetPitch = Math.max(-0.35, Math.min(0.42, this.targetPitch + deltaY * 0.006));
-  }
-
-  endDrag(): void {
-    this.isDragging = false;
-  }
-
   setPointerHover(nx: number, ny: number): void {
-    this.pointerX = Math.max(-1, Math.min(1, nx));
-    this.pointerY = Math.max(-1, Math.min(1, ny));
+    this.targetPointerX = Math.max(-1, Math.min(1, nx));
+    this.targetPointerY = Math.max(-1, Math.min(1, ny));
+  }
+
+  resetPointerHover(): void {
+    this.targetPointerX = 0;
+    this.targetPointerY = 0;
   }
 
   resize(width: number, height: number): void {
     if (this.disposed) return;
-    const w = Math.max(1, Math.floor(width));
-    const h = Math.max(1, Math.floor(height));
-    this.camera.aspect = w / h;
+    this.width = Math.max(1, Math.floor(width));
+    this.height = Math.max(1, Math.floor(height));
+    this.camera.aspect = this.width / this.height;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(w, h, false);
+    this.renderer.setSize(this.width, this.height, false);
+    this.fitPortraitPlane();
     this.renderFrame(0);
   }
 
@@ -268,68 +336,33 @@ export class BotStageController {
     const motionScale = this.reducedMotion ? 0.12 : 1;
     this.elapsed += dt * motionScale;
 
-    if (!this.isDragging && !this.reducedMotion) {
-      // Gentle showcase sway when idle
-      this.targetYaw += dt * 0.18;
-    }
+    const damp = dt > 0 ? Math.min(1, dt * 5.5) : 1;
+    // Blend gentle automatic idle drift with subtle pointer parallax (no 360° spin)
+    const autoX = this.reducedMotion ? 0 : Math.sin(this.elapsed * 0.55) * 0.22;
+    const autoY = this.reducedMotion ? 0 : Math.cos(this.elapsed * 0.42) * 0.14;
+    const desiredX = this.targetPointerX * 0.8 + autoX;
+    const desiredY = this.targetPointerY * 0.8 + autoY;
 
-    const damp = dt > 0 ? Math.min(1, dt * 8) : 1;
-    this.currentYaw += (this.targetYaw - this.currentYaw) * damp;
-    this.currentPitch += (this.targetPitch - this.currentPitch) * damp;
+    this.pointerX += (desiredX - this.pointerX) * damp;
+    this.pointerY += (desiredY - this.pointerY) * damp;
 
-    this.botAnchor.rotation.y = this.currentYaw;
-    this.botAnchor.rotation.x = this.currentPitch;
+    // Gentle bounded 2.5D tilt (max ~5 degrees, never rotates around)
+    this.portraitGroup.rotation.y = this.pointerX * 0.085;
+    this.portraitGroup.rotation.x = this.pointerY * 0.05;
 
-    if (this.activeRig && this.activeSpec) {
-      const rig = this.activeRig;
+    this.portraitMat.uniforms.uTime!.value = this.elapsed;
+    (this.portraitMat.uniforms.uPointer!.value as THREE.Vector2).set(this.pointerX, this.pointerY);
+
+    if (this.activeSpec) {
       const spec = this.activeSpec;
-
-      // Subtle breathing / floating
-      rig.root.position.y = Math.sin(this.elapsed * 1.8) * 0.035;
-
-      // Head tracks pointer subtly
-      const desiredHeadY = this.isDragging ? 0 : this.pointerX * 0.24;
-      const desiredHeadX = this.isDragging ? 0 : -this.pointerY * 0.14;
-      rig.headGroup.rotation.y += (desiredHeadY - rig.headGroup.rotation.y) * damp;
-      rig.headGroup.rotation.x += (desiredHeadX - rig.headGroup.rotation.x) * damp;
-
-      // Orbiting 3D chess piece
-      rig.pieceOrbit.rotation.y = this.elapsed * (0.45 + spec.threatLevel * 0.04);
-      rig.pieceOrbit.position.y = Math.sin(this.elapsed * 2.4) * 0.05;
-
-      // Spinners (gears, wind-up key, clock hand)
-      for (const spinner of rig.spinners) {
-        spinner.rotation.z -= dt * 1.4 * motionScale;
-      }
-
-      // Holo rings
-      for (const ring of rig.holoRings) {
-        ring.rotation.y += dt * 0.65 * motionScale;
-      }
-
-      // Emissive pulsing (eyes, molten cores)
-      for (const pulser of rig.pulsers) {
-        pulser.material.emissiveIntensity =
-          pulser.base + Math.sin(this.elapsed * pulser.speed) * pulser.amp;
-      }
-
-      // Flickering volcanic under-light for bosses
-      if (spec.isFinalBoss) {
-        this.underLight.intensity =
-          5.8 + Math.sin(this.elapsed * 7.5) * 1.4 + Math.cos(this.elapsed * 13) * 0.7;
-      } else if (spec.isBoss) {
-        this.underLight.intensity = 4.2 + Math.sin(this.elapsed * 4.2) * 0.9;
-      }
-
-      // Update particles
-      const speedMult = 0.4 + spec.particleIntensity * 1.5;
+      const speedMult = 0.35 + spec.particleIntensity * 1.55;
       for (let i = 0; i < this.particleCount; i += 1) {
         const idx = i * 3;
         this.particlePositions[idx + 1]! += this.particleSpeeds[i]! * speedMult * dt * motionScale;
-        if (spec.isBoss) {
-          this.particlePositions[idx]! += Math.sin(this.elapsed * 2.5 + i) * 0.14 * dt * motionScale;
-        }
-        if (this.particlePositions[idx + 1]! > 2.35) {
+        const sway = spec.isBoss ? 0.22 : 0.07;
+        this.particlePositions[idx]! +=
+          Math.sin(this.elapsed * 2.1 + this.particlePhases[i]!) * sway * dt * motionScale;
+        if (this.particlePositions[idx + 1]! > 1.3) {
           this.resetParticle(i, false);
         }
       }
@@ -346,17 +379,15 @@ export class BotStageController {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
-    if (this.activeRig) {
-      disposeObject3D(this.activeRig.root);
-      this.activeRig = null;
+    for (const entry of this.textureCache.values()) {
+      entry.tex.dispose();
     }
+    this.textureCache.clear();
     disposeObject3D(this.scene);
-    this.bgTexture?.dispose();
+    this.portraitMat.dispose();
     this.particleTex.dispose();
     this.particleGeo.dispose();
     this.particleMat.dispose();
-    this.envRT.dispose();
-    this.pmrem.dispose();
     this.renderer.dispose();
   }
 }

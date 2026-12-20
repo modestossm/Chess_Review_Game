@@ -68,7 +68,7 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,wasm,txt}'],
+        globPatterns: ['**/*.{js,css,html,ico,png,webp,svg,wasm,txt}'],
         maximumFileSizeToCacheInBytes: 15 * 1024 * 1024,
       },
     }),
