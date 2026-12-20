@@ -30,6 +30,7 @@ export interface StoredGame {
   reviewStatus?: 'pending' | 'completed';
   shareId?: string | null;
   isShared?: boolean;
+  isFavorite?: boolean;
   sharedAiReport?: SharedHolisticAiReport | null;
 }
 
@@ -150,6 +151,20 @@ export async function updateGameSyncMeta(
     return;
   }
   await db.put('games', { ...existing, ...patch });
+}
+
+export async function updateGameFavorite(
+  id: string,
+  isFavorite: boolean,
+): Promise<StoredGame | undefined> {
+  const db = await getDb();
+  const existing = await db.get('games', id);
+  if (!existing) {
+    return undefined;
+  }
+  const updated: StoredGame = { ...existing, isFavorite };
+  await db.put('games', updated);
+  return updated;
 }
 
 export async function deleteGame(id: string): Promise<void> {

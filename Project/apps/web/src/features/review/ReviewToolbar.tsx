@@ -7,6 +7,7 @@ import {
   Settings,
   Share2,
   Sparkles,
+  Star,
 } from 'lucide-react';
 import { CATEGORY_VISUALS } from '../../components/categoryVisuals';
 import type { ReviewCategoryFilter } from '../../components/ReviewStatsCard';
@@ -17,6 +18,7 @@ interface ReviewToolbarProps {
   readOnlyShared: boolean;
   isAuthenticated: boolean;
   isDesktopReview: boolean;
+  isFavorite: boolean;
   hasReview: boolean;
   analyzing: boolean;
   movesCount: number;
@@ -26,6 +28,7 @@ interface ReviewToolbarProps {
   shareBusy: boolean;
   shareCopied: boolean;
   aiConfig: AiCoachConfig;
+  onToggleFavorite: () => void;
   onOpenMovesModal: () => void;
   onOpenStatsModal: () => void;
   onSelectReviewTab: (tab: 'standard' | 'ai') => void;
@@ -40,6 +43,7 @@ export function ReviewToolbar({
   readOnlyShared,
   isAuthenticated,
   isDesktopReview,
+  isFavorite,
   hasReview,
   analyzing,
   movesCount,
@@ -49,6 +53,7 @@ export function ReviewToolbar({
   shareBusy,
   shareCopied,
   aiConfig,
+  onToggleFavorite,
   onOpenMovesModal,
   onOpenStatsModal,
   onSelectReviewTab,
@@ -152,6 +157,23 @@ export function ReviewToolbar({
       </div>
 
       <div className="flex items-center gap-1 shrink-0">
+        {!readOnlyShared && (
+          <button
+            type="button"
+            data-testid="review-favorite-btn"
+            aria-pressed={isFavorite}
+            onClick={onToggleFavorite}
+            title={isFavorite ? t.history.favoriteRemove : t.history.favoriteAdd}
+            aria-label={isFavorite ? t.history.favoriteRemove : t.history.favoriteAdd}
+            className={`h-7 w-7 lg:h-auto lg:w-auto inline-flex items-center justify-center lg:p-1.5 rounded-lg border transition-colors cursor-pointer ${
+              isFavorite
+                ? 'border-amber-400/45 bg-amber-500/10 text-amber-500 dark:text-amber-400 hover:bg-amber-500/15'
+                : 'border-line-strong bg-surface-subtle hover:bg-surface-inset text-stone-600 dark:text-stone-300 hover:text-amber-500 dark:hover:text-amber-400'
+            }`}
+          >
+            <Star className={`w-3.5 h-3.5 ${isFavorite ? 'fill-current' : ''}`} />
+          </button>
+        )}
         {!readOnlyShared && isAuthenticated && (
           <button
             type="button"

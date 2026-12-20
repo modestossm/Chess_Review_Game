@@ -10,6 +10,7 @@ import {
   getGame,
   listGames,
   saveGame,
+  updateGameFavorite,
   updateGameReview,
   updateGameSyncMeta,
   type StoredGame,
@@ -29,6 +30,7 @@ function toCreatePayload(game: StoredGame): CreateRemoteGameInput {
     source: game.source ?? 'local',
     humanColor: game.humanColor ?? null,
     botElo: game.botElo ?? null,
+    isFavorite: Boolean(game.isFavorite),
     playedAt: game.createdAt,
   };
 }
@@ -88,6 +90,7 @@ export function remoteGameToStoredGame(
     reviewStatus: remote.reviewStatus,
     shareId: existing?.shareId,
     isShared: existing?.isShared,
+    isFavorite: remote.isFavorite ?? existing?.isFavorite ?? false,
   };
 }
 
@@ -227,6 +230,34 @@ export async function syncGameCreated(game: StoredGame): Promise<StoredGame> {
     };
   } catch {
     return game;
+  }
+}
+
+export async function syncGameFavorite(
+  game: StoredGame,
+  isFavorite: boolean,
+  isAuthenticated: boolean,
+): Promise<StoredGame> {
+  const updatedLocal = (await updateGameFavorite(game.id, isFavorite)) ?? {
+    ...game,
+    isFavorite,
+  };
+
+  if (!isAuthenticated) {
+    return updatedLocal;
+  }
+
+  try {
+    let target = updatedLocal;
+    if (!target.remoteId) {
+      target = await syncGameCreated(updatedLocal);
+    }
+    if (target.remoteId) {
+      await apiClient.setGameFavorite(target.remoteId, isFavorite);
+    }
+    return { ...target, isFavorite };
+  } catch {
+    return updatedLocal;
   }
 }
 

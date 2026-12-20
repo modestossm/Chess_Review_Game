@@ -39,6 +39,7 @@ export interface GameRecordDto {
   humanColor: string | null;
   botElo: number | null;
   reviewStatus: 'pending' | 'completed';
+  isFavorite?: boolean;
   playedAt: string;
   createdAt: string;
 }
@@ -55,7 +56,13 @@ export interface CreateGameInputDto {
   source: StoredGameSource;
   humanColor?: Color | null;
   botElo?: number | null;
+  isFavorite?: boolean;
   playedAt?: string;
+}
+
+export interface ToggleGameFavoriteResponseDto {
+  gameId: string;
+  isFavorite: boolean;
 }
 
 export interface GameStatsDto {
