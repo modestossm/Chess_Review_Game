@@ -33,6 +33,7 @@ import { Button, Card } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
 import { usePieceStyle } from '../contexts/PieceStyleContext';
 import { usePlayerProfile } from '../contexts/PlayerAvatarContext';
+import { recordBotVictory } from '../features/bots/botVictories';
 import { GameOverModal } from '../features/play/GameOverModal';
 import { PlaySetupCard, type ColorChoice, type PlayMode } from '../features/play/PlaySetupCard';
 import { useClipboardFeedback } from '../hooks/useClipboardFeedback';
@@ -235,6 +236,9 @@ export function PlayView({
       if (persistedRef.current || finalMoves.length === 0) return null;
 
       persistedRef.current = true;
+      if (mode === 'bot' && gameOverState.winner && gameOverState.winner === humanColor) {
+        recordBotVictory(activeProfile.elo);
+      }
       const botsMap = t.play.botSelector.bots as Record<string, { name: string; tagline: string }>;
       const botDisplayName = `${botsMap[activeProfile.id]?.name ?? 'Bot'} (${activeProfile.elo} Elo)`;
       const whiteName =
