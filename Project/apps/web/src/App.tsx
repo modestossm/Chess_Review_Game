@@ -29,6 +29,7 @@ function AppShell() {
   const { user, refreshUser } = useAuth();
   const { playerAvatarUrl, profile } = usePlayerProfile();
   const [tab, setTab] = useState<Tab>('play');
+  const [reviewReturnTab, setReviewReturnTab] = useState<Tab>('history');
   const [activeReviewGame, setActiveReviewGame] = useState<StoredGame | null>(null);
   const [sharedReadOnly, setSharedReadOnly] = useState<boolean>(false);
   const [sharedLoadError, setSharedLoadError] = useState<string | null>(null);
@@ -131,6 +132,7 @@ function AppShell() {
       setActiveReviewGame(sharedResponseToStoredGame(shared));
       setSharedReadOnly(true);
       setSharedLoadError(null);
+      setReviewReturnTab('history');
       setTab('review');
     },
     onSharedReviewError: () => {
@@ -146,6 +148,9 @@ function AppShell() {
     setSharedReadOnly(false);
     setSharedLoadError(null);
     setActiveReviewGame(game);
+    if (tab !== 'review') {
+      setReviewReturnTab(tab);
+    }
     setTab('review');
   };
 
@@ -168,9 +173,15 @@ function AppShell() {
     t.nav.profile,
   );
 
+  const isMobileReviewFullScreen = tab === 'review';
+
   return (
     <div className="h-dvh w-full overflow-hidden flex flex-col bg-surface-canvas text-stone-900 dark:text-stone-100">
-      <header className="shrink-0 z-40 border-b border-line-subtle bg-surface-card/95 backdrop-blur">
+      <header
+        className={`shrink-0 z-40 border-b border-line-subtle bg-surface-card/95 backdrop-blur ${
+          isMobileReviewFullScreen ? 'hidden lg:block' : ''
+        }`}
+      >
         <div
           className={`max-w-[1600px] mx-auto px-2.5 sm:px-5 flex items-center justify-between gap-1.5 sm:gap-2 ${
             isInActiveGame ? 'h-10 sm:h-12' : 'h-11 sm:h-12'
@@ -303,7 +314,11 @@ function AppShell() {
         )}
       </header>
 
-      <main className="flex-1 min-h-0 max-w-[1600px] w-full mx-auto px-0 sm:px-4 py-1 sm:py-2 overflow-hidden flex flex-col">
+      <main
+        className={`flex-1 min-h-0 max-w-[1600px] w-full mx-auto px-0 sm:px-4 overflow-hidden flex flex-col ${
+          isMobileReviewFullScreen ? 'py-0 lg:py-2' : 'py-1 sm:py-2'
+        }`}
+      >
         {sharedLoadError && (
           <Banner tone="error" className="mx-2 sm:mx-0 mb-2">
             {sharedLoadError}
@@ -343,6 +358,7 @@ function AppShell() {
             game={activeReviewGame}
             readOnlyShared={sharedReadOnly}
             onGameUpdated={(updated) => setActiveReviewGame(updated)}
+            onBack={() => setTab(reviewReturnTab)}
           />
         )}
         {tab === 'profile' && (

@@ -36,6 +36,12 @@ import { Card, hasOpenModal } from '../components/ui';
 import { UnfavoriteConfirmModal } from '../components/UnfavoriteConfirmModal';
 import { useAuth } from '../contexts/AuthContext';
 import { usePlayerProfile } from '../contexts/PlayerAvatarContext';
+import { MobileReviewDock } from '../features/review/MobileReviewDock';
+import { MobileReviewHeader } from '../features/review/MobileReviewHeader';
+import {
+  MobileReviewInspectModal,
+  MobileReviewOptionsModal,
+} from '../features/review/MobileReviewOverlays';
 import { RetryPanel, ReviewModals } from '../features/review/ReviewModals';
 import { ReviewToolbar } from '../features/review/ReviewToolbar';
 import { useRetryAlternative } from '../features/review/useRetryAlternative';
@@ -56,6 +62,7 @@ interface ReviewViewProps {
   game: StoredGame;
   readOnlyShared?: boolean;
   onGameUpdated: (updated: StoredGame) => void;
+  onBack?: () => void;
 }
 
 interface SequencePlaybackState {
@@ -80,7 +87,12 @@ function resolveReviewedCategory(rm: ReviewedMove): MoveCategory {
   );
 }
 
-export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: ReviewViewProps) {
+export function ReviewView({
+  game,
+  readOnlyShared = false,
+  onGameUpdated,
+  onBack,
+}: ReviewViewProps) {
   const { t, locale } = useI18n();
   const { user } = useAuth();
   const { playerAvatarUrl } = usePlayerProfile();
@@ -98,6 +110,8 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
   const [flipped, setFlipped] = useState(game.humanColor === 'b');
   const [movesModalOpen, setMovesModalOpen] = useState(false);
   const [statsModalOpen, setStatsModalOpen] = useState(false);
+  const [mobileInspectOpen, setMobileInspectOpen] = useState(false);
+  const [mobileOptionsOpen, setMobileOptionsOpen] = useState(false);
   const [analysisSettingsOpen, setAnalysisSettingsOpen] = useState(false);
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const [confirmUnfavoriteOpen, setConfirmUnfavoriteOpen] = useState(false);
@@ -108,6 +122,8 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
   useEffect(() => {
     if (isDesktopReview) {
       setStatsModalOpen(false);
+      setMobileInspectOpen(false);
+      setMobileOptionsOpen(false);
     }
   }, [isDesktopReview]);
 
@@ -133,6 +149,8 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
     setCategoryFilter(null);
     prevSoundPlyRef.current = 0;
     setMovesModalOpen(false);
+    setMobileInspectOpen(false);
+    setMobileOptionsOpen(false);
     setSequencePlayback(null);
     setMobileBoardCollapsed(false);
     setReviewTab('standard');
@@ -555,6 +573,396 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
     ? buildLocalExplanation(displayedMoveForCard, locale, review?.opening)
     : null;
   const hideBoardOnMobile = !isDesktopReview && reviewTab === 'ai' && mobileBoardCollapsed;
+  const topPlayerName = topColor === 'w' ? game.whiteName : game.blackName;
+  const bottomPlayerName = bottomColor === 'w' ? game.whiteName : game.blackName;
+  const topPlayerAdv =
+    topColor === 'w'
+      ? Math.max(0, boardPosition.materialDiffWhite)
+      : Math.max(0, -boardPosition.materialDiffWhite);
+  const bottomPlayerAdv =
+    bottomColor === 'w'
+      ? Math.max(0, boardPosition.materialDiffWhite)
+      : Math.max(0, -boardPosition.materialDiffWhite);
+  const activeEvalScore = displayedMoveForCard?.evalAfter ?? evalBarData.score;
+  const activeEvalWhiteFavored = activeEvalScore.value >= 0;
+
+  if (!isDesktopReview) {
+    return (
+      <div className="h-full min-h-0 w-full flex flex-col overflow-hidden bg-surface-canvas">
+        <MobileReviewHeader
+          hasReview={Boolean(review)}
+          analyzing={analyzing}
+          categoryFilter={categoryFilter}
+          onBack={() => {
+            if (reviewTab === 'ai') {
+              setReviewTab('standard');
+              setMobileBoardCollapsed(false);
+              return;
+            }
+            onBack?.();
+          }}
+          onOpenInspect={() => setMobileInspectOpen(true)}
+          onOpenOptions={() => setMobileOptionsOpen(true)}
+        />
+
+        {reviewTab === 'ai' && review && holisticDigest && matchedReferences ? (
+          <div className="flex-1 min-h-0 flex flex-col gap-1.5 overflow-hidden px-2 py-1.5">
+            {!hideBoardOnMobile && (
+              <div
+                data-testid="review-board-column"
+                className="w-full max-w-[min(100vw,calc(100dvh-340px))] mx-auto flex items-stretch gap-1 shrink-0"
+              >
+                <EvalBar
+                  score={evalBarData.score}
+                  whiteWinPercent={evalBarData.whiteWinPercent}
+                  flipped={flipped}
+                />
+                <div className="flex-1 min-w-0">
+                  <ChessBoard
+                    fen={effectiveFen}
+                    flipped={flipped}
+                    interactive={false}
+                    allowedColor="both"
+                    allowDrawing={false}
+                    lastMove={lastMoveHighlight}
+                    bestMoveArrow={bestMoveArrow}
+                    moveBadge={boardMoveBadge}
+                    onMove={() => false}
+                    promotionPromptLabel={t.play.choosePromotion}
+                  />
+                </div>
+              </div>
+            )}
+
+            <AiReviewPanel
+              review={review}
+              digest={holisticDigest}
+              matchedRefs={matchedReferences}
+              activePly={activePly}
+              aiConfig={ai.aiConfig}
+              report={ai.displayedAiReport}
+              reportMeta={ai.displayedAiMeta}
+              followUps={readOnlyShared ? [] : (ai.cachedReportEntry?.followUps ?? [])}
+              generating={ai.aiGenerating}
+              progress={ai.aiProgress}
+              error={ai.aiError}
+              coverageMode={ai.coverageMode}
+              readOnlyShared={readOnlyShared}
+              isDesktop={false}
+              mobileBoardCollapsed={mobileBoardCollapsed}
+              studyLessonsRefreshKey={studyLessonsRefreshKey}
+              onToggleMobileBoard={() => setMobileBoardCollapsed((v) => !v)}
+              onCoverageModeChange={ai.setCoverageMode}
+              onSelectPly={selectPlyClean}
+              onGenerate={(mode) => void ai.generateReport(mode)}
+              onCancelGenerate={ai.cancelGenerate}
+              onOpenAiSettings={() => setAiModalOpen(true)}
+              onExplainRoutineMove={ai.explainRoutineMove}
+              explainingPly={ai.explainingPly}
+              onAskQuestion={ai.askQuestion}
+              questionBusy={ai.questionBusy}
+              onCopyMarkdown={ai.copyMarkdown}
+              markdownCopied={ai.markdownCopied}
+              onOpenStudyLab={(req) => setStudyLabRequest(req)}
+            />
+          </div>
+        ) : (
+          <div className="flex-1 min-h-0 flex flex-col justify-between overflow-hidden">
+            {/* Top coach card / progress / retry panel above the board */}
+            <div className="shrink-0 px-2 pt-1.5">
+              {analyzing ? (
+                <div
+                  data-testid="review-progress-banner"
+                  className="rounded-xl border border-emerald-600/35 bg-emerald-500/8 px-3 py-2 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between text-xs font-medium">
+                    <span>{t.review.analyzing}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono tabular-nums">
+                        {progress.done}/{progress.total} ({progressPct}%)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={cancelAnalysis}
+                        className="underline cursor-pointer"
+                      >
+                        {t.review.cancel}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="w-full h-1.5 rounded-full bg-surface-inset overflow-hidden">
+                    <div
+                      className="h-full bg-emerald-600 dark:bg-emerald-500 transition-all duration-150"
+                      style={{ width: `${progressPct}%` }}
+                    />
+                  </div>
+                </div>
+              ) : retry.retryTarget ? (
+                <RetryPanel
+                  retryTarget={retry.retryTarget}
+                  retryLine={retry.retryLine}
+                  retryBusy={retry.retryBusy}
+                  retryBotThinking={retry.retryBotThinking}
+                  retryEval={retry.retryEval}
+                  retryPlayedSan={retry.retryPlayedSan}
+                  retryCurrentScore={retry.retryCurrentScore}
+                  onReset={() => retry.enterRetryMode(retry.retryTarget!)}
+                  onExit={exitRetryMode}
+                />
+              ) : displayedMoveForCard ? (
+                <Card
+                  testId="coach-card"
+                  className="h-[78px] px-2.5 py-2 flex flex-col gap-1 overflow-hidden shadow-xs"
+                >
+                  <div
+                    data-testid="coach-card-header"
+                    className="shrink-0 flex items-center justify-between gap-1.5"
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
+                      <MoveCategoryBadge
+                        compact
+                        truncateLabel
+                        category={displayedMoveForCard.category ?? 'good'}
+                      />
+                      <span className="font-mono text-xs font-bold whitespace-nowrap shrink-0 text-stone-900 dark:text-stone-100">
+                        {displayedMoveForCard.moveNumber}
+                        {displayedMoveForCard.color === 'w' ? '.' : '...'}{' '}
+                        {displayedMoveForCard.san}
+                      </span>
+                      {displayedMoveForCard.bestMoveSan &&
+                        displayedMoveForCard.bestMoveSan !== displayedMoveForCard.san && (
+                          <span className="text-[11px] text-stone-500 dark:text-stone-400 truncate">
+                            · {t.review.dockBest}:{' '}
+                            <strong className="font-mono text-emerald-700 dark:text-emerald-400">
+                              {displayedMoveForCard.bestMoveSan}
+                            </strong>
+                          </span>
+                        )}
+                    </div>
+                    <span
+                      className={`shrink-0 px-1.5 py-0.5 rounded-md font-mono text-[11px] font-bold leading-tight border ${
+                        activeEvalWhiteFavored
+                          ? 'bg-[#f2efe8] text-[#1c1917] border-stone-300'
+                          : 'bg-[#2b2926] text-[#f5f2eb] border-stone-600'
+                      }`}
+                    >
+                      {formatScore(activeEvalScore)}
+                    </span>
+                  </div>
+
+                  <div className="flex-1 min-h-0 overflow-y-auto pr-0.5">
+                    {localExplanation && (
+                      <p
+                        data-testid="move-local-explanation"
+                        className="text-xs text-stone-700 dark:text-stone-200 leading-snug"
+                      >
+                        {localExplanation}
+                      </p>
+                    )}
+                  </div>
+                </Card>
+              ) : (
+                <div className="h-[78px]" aria-hidden="true" />
+              )}
+            </div>
+
+            {/* Center full-width Board + EvalBar + compact players strip */}
+            <div
+              data-testid="review-board-column"
+              className="flex-1 min-h-0 w-full flex flex-col items-center justify-center gap-1"
+            >
+              <div className="w-full max-w-[min(100vw,calc(100dvh-258px))] px-2 flex items-center justify-between gap-2 text-[11px] leading-tight text-stone-600 dark:text-stone-300">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span
+                    className={`w-2 h-2 rounded-[2px] border shrink-0 ${
+                      topColor === 'w'
+                        ? 'bg-stone-100 border-stone-400'
+                        : 'bg-stone-800 border-stone-600'
+                    }`}
+                  />
+                  <span
+                    className={`truncate ${
+                      boardPosition.turn === topColor
+                        ? 'font-semibold text-stone-900 dark:text-stone-100'
+                        : ''
+                    }`}
+                  >
+                    {topPlayerName}
+                  </span>
+                  {topPlayerAdv > 0 && (
+                    <span className="font-mono text-[10px] text-stone-500 dark:text-stone-400">
+                      +{topPlayerAdv}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  {bottomPlayerAdv > 0 && (
+                    <span className="font-mono text-[10px] text-stone-500 dark:text-stone-400">
+                      +{bottomPlayerAdv}
+                    </span>
+                  )}
+                  <span
+                    className={`truncate ${
+                      boardPosition.turn === bottomColor
+                        ? 'font-semibold text-stone-900 dark:text-stone-100'
+                        : ''
+                    }`}
+                  >
+                    {bottomPlayerName}
+                  </span>
+                  <span
+                    className={`w-2 h-2 rounded-[2px] border shrink-0 ${
+                      bottomColor === 'w'
+                        ? 'bg-stone-100 border-stone-400'
+                        : 'bg-stone-800 border-stone-600'
+                    }`}
+                  />
+                </div>
+              </div>
+
+              <div className="w-full max-w-[min(100vw,calc(100dvh-258px))] flex items-stretch gap-1">
+                <EvalBar
+                  score={evalBarData.score}
+                  whiteWinPercent={evalBarData.whiteWinPercent}
+                  flipped={flipped}
+                />
+                <div className="flex-1 min-w-0">
+                  <ChessBoard
+                    fen={effectiveFen}
+                    flipped={flipped}
+                    interactive={
+                      Boolean(retry.retryTarget) && !retry.retryBusy && !boardPosition.gameOver.isOver
+                    }
+                    allowedColor={retry.retryUserColor ?? 'both'}
+                    allowDrawing={!retry.retryTarget && !sequencePlayback}
+                    lastMove={lastMoveHighlight}
+                    bestMoveArrow={bestMoveArrow}
+                    moveBadge={boardMoveBadge}
+                    onMove={retry.handleRetryMove}
+                    promotionPromptLabel={t.play.choosePromotion}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Bottom move strip (< moves >) + primary action bar */}
+            <MobileReviewDock
+              moves={game.moves}
+              reviewedMoves={review?.moves}
+              activePly={navBasePly}
+              inRetryMode={Boolean(retry.retryTarget)}
+              isSequencePlaying={Boolean(sequencePlayback)}
+              canRetry={Boolean(displayedMoveForCard)}
+              canShowBest={Boolean(
+                displayedMoveForCard &&
+                  ((displayedMoveForCard.pvUci && displayedMoveForCard.pvUci.length > 0) ||
+                    displayedMoveForCard.bestMoveUci),
+              )}
+              canGoBackward={canGoBackward}
+              canGoForward={canGoForward}
+              hasNextImportant={keyMoments.some((p) => p > navBasePly)}
+              hasRealHolisticReport={ai.hasRealHolisticReport}
+              filteredPlies={filteredPlies}
+              activeFilter={categoryFilter}
+              onClearFilter={() => setCategoryFilter(null)}
+              onSelectPly={selectPlyClean}
+              onPrev={goPrevPly}
+              onNext={goNextPly}
+              onRetry={() => {
+                if (displayedMoveForCard) retry.enterRetryMode(displayedMoveForCard);
+              }}
+              onToggleBest={handleToggleSequence}
+              onOpenAiTab={() => setReviewTab('ai')}
+              onNextImportant={jumpNextKeyMoment}
+            />
+          </div>
+        )}
+
+        <MobileReviewInspectModal
+          open={mobileInspectOpen}
+          onClose={() => setMobileInspectOpen(false)}
+          game={game}
+          review={review}
+          activePly={activePly}
+          categoryFilter={categoryFilter}
+          onSelectPly={selectPlyClean}
+          onSelectCategoryFilter={handleSelectCategoryFilter}
+          onOpenAiTab={() => setReviewTab('ai')}
+        />
+
+        <MobileReviewOptionsModal
+          open={mobileOptionsOpen}
+          onClose={() => setMobileOptionsOpen(false)}
+          readOnlyShared={readOnlyShared}
+          isAuthenticated={Boolean(user)}
+          isFavorite={Boolean(game.isFavorite)}
+          hasReview={Boolean(review)}
+          analyzing={analyzing}
+          depthPreset={depthPreset}
+          onDepthPresetChange={setDepthPreset}
+          onStartAnalysis={(preset) => void startAnalysis(preset)}
+          shareBusy={shareBusy}
+          shareCopied={shareCopied}
+          aiConfig={ai.aiConfig}
+          onToggleFavorite={handleToggleFavorite}
+          onFlipBoard={() => setFlipped((f) => !f)}
+          onOpenShareModal={() => {
+            setIncludeAiInShare(false);
+            setShareModalOpen(true);
+          }}
+          onExportAnnotatedPgn={handleExportAnnotatedPgn}
+          onOpenAiSettings={() => setAiModalOpen(true)}
+        />
+
+        <ReviewModals
+          game={game}
+          review={review}
+          activePly={activePly}
+          isDesktopReview={false}
+          readOnlyShared={readOnlyShared}
+          isAuthenticated={Boolean(user)}
+          categoryFilter={categoryFilter}
+          movesModalOpen={movesModalOpen}
+          onCloseMovesModal={() => setMovesModalOpen(false)}
+          statsModalOpen={statsModalOpen}
+          onCloseStatsModal={() => setStatsModalOpen(false)}
+          analysisSettingsOpen={analysisSettingsOpen}
+          onCloseAnalysisSettings={() => setAnalysisSettingsOpen(false)}
+          depthPreset={depthPreset}
+          onDepthPresetChange={setDepthPreset}
+          analyzing={analyzing}
+          onStartAnalysis={(preset) => void startAnalysis(preset)}
+          shareModalOpen={shareModalOpen}
+          onCloseShareModal={() => setShareModalOpen(false)}
+          canIncludeAiInShare={Boolean(ai.cachedReportEntry && ai.hasRealHolisticReport)}
+          includeAiInShare={includeAiInShare}
+          onIncludeAiInShareChange={setIncludeAiInShare}
+          shareBusy={shareBusy}
+          shareCopied={shareCopied}
+          onPublishShare={() => void handlePublishShare()}
+          studyLabRequest={studyLabRequest}
+          onCloseStudyLab={() => setStudyLabRequest(null)}
+          onStudyLessonSaved={() => setStudyLessonsRefreshKey((k) => k + 1)}
+          aiModalOpen={aiModalOpen}
+          onOpenAiSettings={() => setAiModalOpen(true)}
+          onCloseAiModal={() => setAiModalOpen(false)}
+          aiConfig={ai.aiConfig}
+          onSaveAiConfig={ai.setAiConfig}
+          onSelectPly={selectPlyClean}
+          onSelectCategoryFilter={handleSelectCategoryFilter}
+        />
+
+        <UnfavoriteConfirmModal
+          game={confirmUnfavoriteOpen ? game : null}
+          onCancel={() => setConfirmUnfavoriteOpen(false)}
+          onConfirm={() => {
+            setConfirmUnfavoriteOpen(false);
+            applyFavorite(false);
+          }}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="h-full min-h-0 flex flex-col lg:grid lg:grid-cols-[minmax(0,min(980px,calc(100dvh-85px)))_minmax(450px,520px)] lg:grid-rows-[minmax(0,auto)] lg:content-start gap-1.5 lg:gap-4 items-center lg:items-stretch justify-start lg:justify-center overflow-hidden max-lg:[@media(max-height:740px)]:overflow-y-auto max-lg:[@media(max-height:740px)]:overscroll-contain">

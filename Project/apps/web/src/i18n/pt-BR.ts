@@ -158,6 +158,11 @@ export const ptBR = {
   },
   review: {
     title: 'Revisão da Partida (Básica)',
+    mobileTitle: 'Revisão da Partida',
+    inspectTitle: 'Análise e Estatísticas',
+    optionsTitle: 'Opções da Revisão',
+    dockRetryShort: 'Tentar',
+    dockKeyShort: 'Chave',
     analyzing: 'Analisando posições com Stockfish...',
     cancel: 'Cancelar',
     reanalyze: 'Reanalisar',

@@ -160,6 +160,11 @@ export const en: TranslationDict = {
   },
   review: {
     title: 'Game Review (Basic)',
+    mobileTitle: 'Game Review',
+    inspectTitle: 'Analysis & Stats',
+    optionsTitle: 'Review Options',
+    dockRetryShort: 'Retry',
+    dockKeyShort: 'Key',
     analyzing: 'Analyzing positions with Stockfish...',
     cancel: 'Cancel',
     reanalyze: 'Re-analyze',

@@ -104,44 +104,57 @@ test.describe('Compact mobile viewport (360x640)', () => {
       'compact-review-game-btn',
     );
 
-    // 5. Open ReviewView and verify toolbar fits 360px + overflow menu + uncrushed coach card
+    // 5. Open ReviewView and verify Chess.com-style mobile review layout fits 360x640 with zero clipping
     await page.getByTestId('compact-review-game-btn').click();
-    await expect(page.getByTestId('review-toolbar')).toBeVisible();
+    await expect(page.getByTestId('review-mobile-header')).toBeVisible();
     await expect(page.getByTestId('coach-card')).toBeVisible({ timeout: 25_000 });
     await expectNoHorizontalOverflow(page);
 
-    const toolbarBox = await page.getByTestId('review-toolbar').boundingBox();
-    expect(toolbarBox).not.toBeNull();
-    if (toolbarBox) {
-      expect(toolbarBox.x + toolbarBox.width).toBeLessThanOrEqual(361);
-    }
-
-    // Overflow "⋯" menu opens on < 400px
-    await page.getByTestId('review-toolbar-more-btn').click();
-    await expect(page.getByTestId('review-toolbar-more-menu')).toBeVisible();
-    await page.keyboard.press('Escape');
-
-    // Coach card retains readable height (not crushed to 0px)
-    const coachBox = await page.getByTestId('coach-card').boundingBox();
-    expect(coachBox).not.toBeNull();
-    if (coachBox) {
-      expect(coachBox.height).toBeGreaterThanOrEqual(80);
-    }
-
-    // Action dock buttons fit horizontally without clipping
-    await page.getByTestId('review-action-dock').scrollIntoViewIfNeeded();
+    // Header: back arrow, title, magnifying glass (inspect), gear (options)
     for (const id of [
+      'review-mobile-back-btn',
+      'review-mobile-inspect-btn',
+      'review-mobile-options-btn',
+    ]) {
+      await expectFullyInsideViewport(page, page.getByTestId(id), id);
+    }
+
+    // Coach card sits ABOVE the board and is completely inside viewport
+    const coachBox = await page.getByTestId('coach-card').boundingBox();
+    const reviewBoardBox = await page.locator('[data-square="a8"]').locator('..').boundingBox();
+    expect(coachBox).not.toBeNull();
+    expect(reviewBoardBox).not.toBeNull();
+    if (coachBox && reviewBoardBox) {
+      expect(coachBox.height).toBeGreaterThanOrEqual(70);
+      expect(coachBox.y + coachBox.height).toBeLessThanOrEqual(reviewBoardBox.y + 4);
+    }
+
+    // Move strip + ALL 5 bottom action buttons must fit 100% inside 360x640 WITHOUT scrolling
+    for (const id of [
+      'prev-ply-btn',
+      'next-ply-btn',
       'coach-retry-btn',
       'show-sequence-btn',
-      'review-helper-next-btn',
+      'review-tab-ai',
       'next-key-moment-btn',
+      'review-helper-next-btn',
     ]) {
-      const box = await page.getByTestId(id).boundingBox();
-      expect(box, `${id} bounding box`).not.toBeNull();
-      if (box) {
-        expect(box.x + box.width, `${id} right edge`).toBeLessThanOrEqual(361);
-      }
+      await expectFullyInsideViewport(page, page.getByTestId(id), id);
     }
+
+    // Magnifying glass opens Inspect modal (Stats/Graph + Moves)
+    await page.getByTestId('review-mobile-inspect-btn').click();
+    await expect(page.getByTestId('mobile-review-inspect-modal')).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    // Gear opens Options modal (Favorite, Flip, PGN, AI, Theme, Depth)
+    await page.getByTestId('review-mobile-options-btn').click();
+    await expect(page.getByTestId('mobile-review-options-modal')).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    // Back arrow returns cleanly out of ReviewView
+    await page.getByTestId('review-mobile-back-btn').click();
+    await expect(page.getByTestId('review-mobile-header')).toHaveCount(0);
   });
 
   test('active game still keeps all buttons unclipped at 360x580 (browser address bar open)', async ({
