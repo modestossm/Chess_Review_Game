@@ -31,8 +31,8 @@ export function MoveCategoryBadge({
       title={label}
     >
       <span
-        className={`inline-flex items-center justify-center rounded-full font-extrabold text-white leading-none shrink-0 tracking-tighter ${visual.bgClass} ${
-          compact ? 'w-[18px] h-[18px] text-[9px]' : 'w-5 h-5 text-[10px]'
+        className={`inline-flex items-center justify-center rounded-full text-white shrink-0 ${visual.badgeClass} ${
+          compact ? 'w-[19px] h-[19px]' : 'w-5 h-5'
         }`}
       >
         <CategorySymbol category={category} />
@@ -394,9 +394,9 @@ export function ReviewStatsCard({
                   >
                     <span
                       data-testid={`stat-icon-${category}`}
-                      className={`inline-flex items-center justify-center rounded-full font-extrabold text-white leading-none shrink-0 tracking-tighter ${
-                        isSidebar ? 'w-[18px] h-[18px] text-[9px]' : 'w-5 h-5 text-[10px]'
-                      } ${visual.bgClass}`}
+                      className={`inline-flex items-center justify-center rounded-full text-white shrink-0 ${
+                        isSidebar ? 'w-[19px] h-[19px]' : 'w-5 h-5'
+                      } ${visual.badgeClass}`}
                     >
                       <CategorySymbol category={category} />
                     </span>
@@ -417,9 +417,9 @@ export function ReviewStatsCard({
                   >
                     <span
                       data-testid={`stat-icon-${category}`}
-                      className={`inline-flex items-center justify-center rounded-full font-extrabold text-white leading-none shrink-0 tracking-tighter ${
-                        isSidebar ? 'w-[18px] h-[18px] text-[9px]' : 'w-5 h-5 text-[10px]'
-                      } ${visual.bgClass}`}
+                      className={`inline-flex items-center justify-center rounded-full text-white shrink-0 ${
+                        isSidebar ? 'w-[19px] h-[19px]' : 'w-5 h-5'
+                      } ${visual.badgeClass}`}
                     >
                       <CategorySymbol category={category} />
                     </span>

@@ -642,11 +642,7 @@ export function ChessBoard({
                     <div
                       data-testid="board-move-badge"
                       data-category={moveBadge.category}
-                      className={`absolute top-[3%] right-[3%] w-[34%] h-[34%] rounded-full text-white font-extrabold leading-none tracking-tighter flex items-center justify-center ring-2 ring-white dark:ring-stone-900 shadow-md z-30 pointer-events-none ${
-                        CATEGORY_VISUALS[moveBadge.category].symbol.length > 1
-                          ? 'text-xs sm:text-base lg:text-lg'
-                          : 'text-sm sm:text-lg lg:text-xl'
-                      } ${CATEGORY_VISUALS[moveBadge.category].bgClass}`}
+                      className={`absolute top-[3%] right-[3%] w-[34%] h-[34%] rounded-full text-white flex items-center justify-center ring-[1.5px] ring-white/90 dark:ring-white/85 z-30 pointer-events-none ${CATEGORY_VISUALS[moveBadge.category].badgeClass}`}
                     >
                       <CategorySymbol category={moveBadge.category} />
                     </div>

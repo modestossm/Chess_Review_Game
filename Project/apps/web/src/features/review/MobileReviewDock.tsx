@@ -116,7 +116,7 @@ export function MobileReviewDock({
       >
         {showBadge && category && visual && (
           <span
-            className={`w-4 h-4 rounded-full inline-flex items-center justify-center text-[9px] font-extrabold text-white leading-none shrink-0 ${visual.bgClass}`}
+            className={`w-4 h-4 rounded-full inline-flex items-center justify-center text-white shrink-0 ${visual.badgeClass}`}
           >
             <CategorySymbol category={category} />
           </span>
@@ -161,7 +161,7 @@ export function MobileReviewDock({
                 className="sticky left-0 z-10 inline-flex items-center gap-1 pl-1.5 pr-1 py-0.5 rounded-md border border-emerald-600/35 bg-surface-card text-[11px] font-semibold text-stone-800 dark:text-stone-100 whitespace-nowrap shrink-0"
               >
                 <span
-                  className={`w-3.5 h-3.5 rounded-full inline-flex items-center justify-center text-[8px] font-extrabold text-white leading-none shrink-0 ${CATEGORY_VISUALS[activeFilter.category].bgClass}`}
+                  className={`w-4 h-4 rounded-full inline-flex items-center justify-center text-white shrink-0 ${CATEGORY_VISUALS[activeFilter.category].badgeClass}`}
                 >
                   <CategorySymbol category={activeFilter.category} />
                 </span>
