@@ -316,7 +316,7 @@ export const ptBR = {
       inaccuracy: 'Imprecisão',
       mistake: 'Erro',
       miss: 'Chance perdida',
-      blunder: 'Blunder',
+      blunder: 'Capivarada',
     },
     tabs: {
       standard: 'Revisão',

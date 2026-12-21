@@ -46,7 +46,7 @@ const CATEGORY_TEXT: Record<'pt-BR' | 'en', Record<MoveCategory, string>> = {
     inaccuracy: 'Imprecisão (?!) ',
     mistake: 'Erro (?)',
     miss: 'Chance perdida (✕)',
-    blunder: 'Blunder (??)',
+    blunder: 'Capivarada (??)',
   },
   en: {
     brilliant: 'Brilliant (!!)',

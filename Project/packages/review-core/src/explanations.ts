@@ -643,7 +643,7 @@ export function buildLocalExplanation(
     if (category === 'mistake') {
       return `${moveLabel} é um erro relevante porque ${reasonText}.${suggestion}`;
     }
-    return `${moveLabel} é um blunder grave pois ${reasonText} (${evalText}).${suggestion}`;
+    return `${moveLabel} é uma capivarada grave pois ${reasonText} (${evalText}).${suggestion}`;
   }
 
   // English
