@@ -220,6 +220,7 @@ export const en: TranslationDict = {
     movesModalBtn: 'Moves',
     movesModalTitle: 'Game Moves',
     statsBtn: 'Stats',
+    moreActions: 'More actions',
     clearFilter: 'Clear filter',
     filterByCategoryHint: 'Filter moves in this category',
     closeMovesModal: 'Close',

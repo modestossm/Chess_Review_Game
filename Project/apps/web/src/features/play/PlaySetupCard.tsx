@@ -82,7 +82,7 @@ export function PlaySetupCard({
 
   return (
     <div className="h-full min-h-0 px-2 sm:px-0 flex flex-col md:grid md:grid-cols-[minmax(0,min(640px,calc(100dvh-140px)))_minmax(320px,420px)] lg:grid-cols-[minmax(0,min(760px,calc(100dvh-140px)))_minmax(360px,440px)] gap-3 md:gap-6 items-center justify-start md:justify-center overflow-y-auto md:overflow-hidden py-1">
-      <div className="w-full max-w-[min(56vw,190px)] sm:max-w-[min(56vw,250px)] md:max-w-none shrink-0 pointer-events-none select-none">
+      <div className="max-md:[@media(max-height:680px)]:hidden w-full max-w-[min(56vw,190px)] sm:max-w-[min(56vw,250px)] md:max-w-none shrink-0 pointer-events-none select-none">
         <ChessBoard
           fen={INITIAL_FEN}
           flipped={previewFlipped}
@@ -95,7 +95,7 @@ export function PlaySetupCard({
 
       <Card
         testId="play-setup-card"
-        className="w-full max-w-md md:max-w-none p-3.5 sm:p-5 space-y-3.5"
+        className="w-full max-w-md md:max-w-none p-3 sm:p-5 space-y-2.5 sm:space-y-3.5"
       >
         <div className="flex items-center justify-between gap-2">
           <div>

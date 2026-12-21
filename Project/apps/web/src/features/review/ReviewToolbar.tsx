@@ -1,8 +1,10 @@
+import { useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
   Bot,
   Download,
   ListOrdered,
+  MoreHorizontal,
   RefreshCw,
   Settings,
   Share2,
@@ -64,13 +66,33 @@ export function ReviewToolbar({
   onOpenAnalysisSettings,
 }: ReviewToolbarProps) {
   const { t } = useI18n();
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMoreMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [moreMenuOpen]);
 
   return (
     <div
       data-testid="review-toolbar"
-      className="shrink-0 flex items-center justify-between gap-1.5 rounded-xl border border-line-subtle bg-surface-card px-2 py-1 lg:px-2.5"
+      className="shrink-0 relative flex items-center justify-between gap-1 sm:gap-1.5 rounded-xl border border-line-subtle bg-surface-card px-1.5 sm:px-2 py-1 lg:px-2.5"
     >
-      <div className="flex items-center gap-1.5 min-w-0 overflow-hidden">
+      <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 overflow-hidden">
         {readOnlyShared && (
           <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[11px] font-medium shrink-0">
             <Share2 className="w-3 h-3" />
@@ -181,7 +203,7 @@ export function ReviewToolbar({
             disabled={!hasReview || shareBusy}
             onClick={onOpenShareModal}
             title={t.review.shareBtn}
-            className="h-7 w-7 lg:h-auto lg:w-auto inline-flex items-center justify-center lg:gap-1 lg:px-2 lg:py-1 rounded-lg border border-line-strong bg-surface-subtle hover:bg-surface-inset disabled:opacity-40 text-xs font-medium transition-colors cursor-pointer"
+            className="hidden min-[400px]:inline-flex h-7 w-7 lg:h-auto lg:w-auto items-center justify-center lg:gap-1 lg:px-2 lg:py-1 rounded-lg border border-line-strong bg-surface-subtle hover:bg-surface-inset disabled:opacity-40 text-xs font-medium transition-colors cursor-pointer"
           >
             <Share2 className="w-3.5 h-3.5" />
             <span className="hidden lg:inline">
@@ -195,7 +217,7 @@ export function ReviewToolbar({
           disabled={!hasReview}
           onClick={onExportAnnotatedPgn}
           title={t.review.exportAnnotatedPgn}
-          className="h-7 w-7 lg:h-auto lg:w-auto inline-flex items-center justify-center lg:p-1.5 rounded-lg border border-line-strong bg-surface-subtle hover:bg-surface-inset disabled:opacity-40 transition-colors cursor-pointer"
+          className="hidden min-[400px]:inline-flex h-7 w-7 lg:h-auto lg:w-auto items-center justify-center lg:p-1.5 rounded-lg border border-line-strong bg-surface-subtle hover:bg-surface-inset disabled:opacity-40 transition-colors cursor-pointer"
         >
           <Download className="w-3.5 h-3.5" />
         </button>
@@ -216,7 +238,7 @@ export function ReviewToolbar({
           type="button"
           onClick={onFlipBoard}
           title={t.play.flipBoard}
-          className="h-7 w-7 lg:h-auto lg:w-auto inline-flex items-center justify-center lg:p-1.5 rounded-lg border border-line-strong bg-surface-subtle hover:bg-surface-inset transition-colors cursor-pointer"
+          className="hidden min-[400px]:inline-flex h-7 w-7 lg:h-auto lg:w-auto items-center justify-center lg:p-1.5 rounded-lg border border-line-strong bg-surface-subtle hover:bg-surface-inset transition-colors cursor-pointer"
         >
           <RefreshCw className="w-3.5 h-3.5" />
         </button>
@@ -226,11 +248,90 @@ export function ReviewToolbar({
             data-testid="review-settings-btn"
             onClick={onOpenAnalysisSettings}
             title={t.review.analysisSettingsTitle}
-            className="h-7 w-7 lg:h-auto lg:w-auto inline-flex items-center justify-center lg:p-1.5 rounded-lg border border-line-strong bg-surface-subtle hover:bg-surface-inset transition-colors cursor-pointer"
+            className="hidden min-[400px]:inline-flex h-7 w-7 lg:h-auto lg:w-auto items-center justify-center lg:p-1.5 rounded-lg border border-line-strong bg-surface-subtle hover:bg-surface-inset transition-colors cursor-pointer"
           >
             <Settings className="w-3.5 h-3.5" />
           </button>
         )}
+
+        {/* Overflow menu for narrow screens (< 400px) */}
+        <div ref={moreMenuRef} className="relative min-[400px]:hidden">
+          <button
+            type="button"
+            data-testid="review-toolbar-more-btn"
+            aria-expanded={moreMenuOpen}
+            aria-haspopup="menu"
+            aria-label={t.review.moreActions}
+            title={t.review.moreActions}
+            onClick={() => setMoreMenuOpen((open) => !open)}
+            className="h-7 w-7 inline-flex items-center justify-center rounded-lg border border-line-strong bg-surface-subtle hover:bg-surface-inset text-stone-700 dark:text-stone-200 transition-colors cursor-pointer"
+          >
+            <MoreHorizontal className="w-4 h-4" />
+          </button>
+
+          {moreMenuOpen && (
+            <div
+              role="menu"
+              data-testid="review-toolbar-more-menu"
+              className="absolute right-0 top-full mt-1.5 z-40 min-w-[184px] rounded-xl border border-line-strong bg-surface-card shadow-lg p-1 flex flex-col gap-0.5"
+            >
+              {!readOnlyShared && isAuthenticated && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!hasReview || shareBusy}
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onOpenShareModal();
+                  }}
+                  className="h-9 px-2.5 rounded-lg flex items-center gap-2 text-xs font-medium text-stone-800 dark:text-stone-100 hover:bg-surface-inset disabled:opacity-40 transition-colors cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>{shareCopied ? t.review.sharedCopied : t.review.shareBtn}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!hasReview}
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  onExportAnnotatedPgn();
+                }}
+                className="h-9 px-2.5 rounded-lg flex items-center gap-2 text-xs font-medium text-stone-800 dark:text-stone-100 hover:bg-surface-inset disabled:opacity-40 transition-colors cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span>{t.review.exportAnnotatedPgn}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  onFlipBoard();
+                }}
+                className="h-9 px-2.5 rounded-lg flex items-center gap-2 text-xs font-medium text-stone-800 dark:text-stone-100 hover:bg-surface-inset transition-colors cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                <span>{t.play.flipBoard}</span>
+              </button>
+              {!readOnlyShared && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onOpenAnalysisSettings();
+                  }}
+                  className="h-9 px-2.5 rounded-lg flex items-center gap-2 text-xs font-medium text-stone-800 dark:text-stone-100 hover:bg-surface-inset transition-colors cursor-pointer"
+                >
+                  <Settings className="w-3.5 h-3.5 shrink-0" />
+                  <span>{t.review.analysisSettingsTitle}</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -633,9 +633,9 @@ export function OnlineView({
     : '';
 
   return (
-    <div className="h-full min-h-0 flex flex-col lg:grid lg:grid-cols-[minmax(0,min(880px,calc(100dvh-180px)))_minmax(320px,380px)] lg:grid-rows-[minmax(0,auto)] lg:content-center gap-2 lg:gap-4 items-center lg:items-stretch justify-start lg:justify-center overflow-hidden">
-      <div className="w-full max-w-[calc(100dvh-230px)] lg:max-w-none flex flex-col gap-1.5 shrink-0">
-        <div className="px-2 sm:px-0 flex items-center justify-between gap-2">
+    <div className="h-full min-h-0 flex flex-col lg:grid lg:grid-cols-[minmax(0,min(880px,calc(100dvh-180px)))_minmax(320px,380px)] lg:grid-rows-[minmax(0,auto)] lg:content-center gap-1.5 [@media(min-height:720px)]:gap-2 lg:gap-4 items-center lg:items-stretch justify-start lg:justify-center overflow-hidden">
+      <div className="w-full max-w-[min(100vw,calc(100dvh-254px))] [@media(min-height:720px)]:max-w-[calc(100dvh-230px)] lg:max-w-none flex flex-col gap-1 [@media(min-height:720px)]:gap-1.5 shrink-0">
+        <div className="px-2 sm:px-0 flex items-center justify-between gap-1.5 sm:gap-2">
           <div className="flex-1 min-w-0">
             <PlayerBar
               name={topSeat ? `${topSeat.name}${topSeat.elo ? ` (${topSeat.elo})` : ''}` : '...'}
@@ -651,7 +651,7 @@ export function OnlineView({
             />
           </div>
           <div
-            className={`h-11 sm:h-12 min-w-[74px] px-3 rounded-lg font-mono text-base font-semibold tabular-nums border shrink-0 flex items-center justify-center ${
+            className={`h-9 [@media(min-height:720px)]:h-11 sm:h-12 min-w-[64px] sm:min-w-[74px] px-2 sm:px-3 rounded-lg font-mono text-sm sm:text-base font-semibold tabular-nums border shrink-0 flex items-center justify-center ${
               match.status === 'in_progress' && match.turn === topColor
                 ? 'bg-emerald-700 dark:bg-emerald-600 text-white border-emerald-600'
                 : 'bg-surface-subtle border-line-subtle text-stone-700 dark:text-stone-300'
@@ -675,7 +675,7 @@ export function OnlineView({
           promotionPromptLabel={t.play.choosePromotion}
         />
 
-        <div className="px-2 sm:px-0 flex items-center justify-between gap-2">
+        <div className="px-2 sm:px-0 flex items-center justify-between gap-1.5 sm:gap-2">
           <div className="flex-1 min-w-0">
             <PlayerBar
               name={
@@ -697,7 +697,7 @@ export function OnlineView({
             />
           </div>
           <div
-            className={`h-11 sm:h-12 min-w-[74px] px-3 rounded-lg font-mono text-base font-semibold tabular-nums border shrink-0 flex items-center justify-center ${
+            className={`h-9 [@media(min-height:720px)]:h-11 sm:h-12 min-w-[64px] sm:min-w-[74px] px-2 sm:px-3 rounded-lg font-mono text-sm sm:text-base font-semibold tabular-nums border shrink-0 flex items-center justify-center ${
               match.status === 'in_progress' && match.turn === bottomColor
                 ? 'bg-emerald-700 dark:bg-emerald-600 text-white border-emerald-600'
                 : 'bg-surface-subtle border-line-subtle text-stone-700 dark:text-stone-300'
@@ -710,7 +710,7 @@ export function OnlineView({
 
       {/* Match sidebar */}
       <div className="w-full px-2 sm:px-0 flex-1 min-h-0 flex flex-col gap-1.5 lg:gap-2 overflow-y-auto lg:overflow-hidden">
-        <Card className="p-2.5 lg:p-3 space-y-2 shrink-0">
+        <Card className="p-2 lg:p-3 space-y-1.5 lg:space-y-2 shrink-0">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 min-w-0">
               <span className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 shrink-0">
@@ -817,7 +817,7 @@ export function OnlineView({
         </Card>
 
         {(match.status === 'in_progress' || isGameEnded) && (
-          <Card className="p-2.5 lg:p-3 space-y-2 shrink-0">
+          <Card className="p-2 lg:p-3 space-y-1.5 lg:space-y-2 shrink-0">
             {match.status === 'in_progress' && myColor && (
               <>
                 {match.drawOfferFrom && match.drawOfferFrom !== myColor && (

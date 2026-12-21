@@ -55,7 +55,7 @@ export function EvalBar({
 
       <span
         data-testid="eval-bar-score"
-        className={`absolute left-0 right-0 text-center font-mono text-[9px] font-bold leading-none px-0.5 pointer-events-none ${
+        className={`absolute left-0 right-0 text-center font-mono text-[8px] sm:text-[9px] font-bold leading-none px-0.5 pointer-events-none ${
           whiteFavored
             ? whiteAtBottom
               ? 'bottom-1 text-stone-900'

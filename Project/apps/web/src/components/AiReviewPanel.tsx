@@ -190,7 +190,9 @@ export function AiReviewPanel({
   return (
     <div
       data-testid="ai-review-panel"
-      className="flex-1 min-h-0 flex flex-col rounded-xl border border-line-subtle bg-surface-card overflow-hidden"
+      className={`flex-1 min-h-0 flex flex-col rounded-xl border border-line-subtle bg-surface-card overflow-hidden ${
+        !mobileBoardCollapsed ? 'max-lg:[@media(max-height:740px)]:min-h-[320px]' : ''
+      }`}
     >
       {/* 1. Compact Header */}
       <div className="shrink-0 flex items-center justify-between gap-2 px-3 py-1.5 border-b border-line-subtle bg-surface-subtle">

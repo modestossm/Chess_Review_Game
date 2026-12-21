@@ -171,16 +171,20 @@ function AppShell() {
   return (
     <div className="h-dvh w-full overflow-hidden flex flex-col bg-surface-canvas text-stone-900 dark:text-stone-100">
       <header className="shrink-0 z-40 border-b border-line-subtle bg-surface-card/95 backdrop-blur">
-        <div className="max-w-[1600px] mx-auto px-3 sm:px-5 h-12 flex items-center justify-between gap-2">
+        <div
+          className={`max-w-[1600px] mx-auto px-2.5 sm:px-5 flex items-center justify-between gap-1.5 sm:gap-2 ${
+            isInActiveGame ? 'h-10 sm:h-12' : 'h-11 sm:h-12'
+          }`}
+        >
           <button
             type="button"
             onClick={() => requestNavigation('play')}
-            className="flex items-center gap-2 font-semibold text-sm lg:text-base tracking-tight whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-w-0 flex items-center gap-1.5 sm:gap-2 font-semibold text-[13px] sm:text-sm lg:text-base tracking-tight whitespace-nowrap cursor-pointer"
           >
-            <span className="w-7 h-7 rounded-lg bg-emerald-700 dark:bg-emerald-600 text-white flex items-center justify-center shrink-0">
-              <Crown className="w-4 h-4" />
+            <span className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-emerald-700 dark:bg-emerald-600 text-white flex items-center justify-center shrink-0">
+              <Crown className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </span>
-            <span>{t.appName}</span>
+            <span className="truncate">{t.appName}</span>
           </button>
 
           <nav className="hidden md:flex items-center gap-0.5 lg:gap-1 shrink-0">
@@ -220,7 +224,7 @@ function AppShell() {
               type="button"
               data-testid="nav-profile"
               onClick={() => requestNavigation('profile')}
-              className={`inline-flex items-center gap-1.5 px-2 lg:px-2.5 py-1 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-2 lg:px-2.5 py-1 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 tab === 'profile'
                   ? 'border-emerald-600 bg-emerald-700 dark:bg-emerald-600 text-white'
                   : 'border-line-subtle bg-surface-subtle hover:bg-surface-inset text-stone-800 dark:text-stone-200'
@@ -235,7 +239,7 @@ function AppShell() {
                   }`}
                 />
               )}
-              <span className="max-w-[96px] truncate">{headerProfileLabel}</span>
+              <span className="max-w-[64px] sm:max-w-[96px] truncate">{headerProfileLabel}</span>
             </button>
             <button
               type="button"
@@ -250,16 +254,23 @@ function AppShell() {
               type="button"
               data-testid="lang-toggle-btn"
               onClick={() => setLocale(locale === 'pt-BR' ? 'en' : 'pt-BR')}
-              className="px-2 py-1.5 rounded-lg text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100 hover:bg-surface-inset text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              className="px-1.5 sm:px-2 py-1.5 rounded-lg text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100 hover:bg-surface-inset text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             >
-              {locale === 'pt-BR' ? 'PT-BR' : 'EN'}
+              {locale === 'pt-BR' ? (
+                <>
+                  <span className="min-[390px]:hidden">PT</span>
+                  <span className="hidden min-[390px]:inline">PT-BR</span>
+                </>
+              ) : (
+                'EN'
+              )}
             </button>
             <button
               type="button"
               data-testid="theme-toggle-btn"
               onClick={toggleTheme}
               aria-label={theme === 'dark' ? t.theme.toLight : t.theme.toDark}
-              className="p-2 rounded-lg text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100 hover:bg-surface-inset transition-colors cursor-pointer"
+              className="p-1.5 sm:p-2 rounded-lg text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100 hover:bg-surface-inset transition-colors cursor-pointer"
             >
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
@@ -277,13 +288,13 @@ function AppShell() {
                   key={item.key}
                   type="button"
                   onClick={() => requestNavigation(item.key)}
-                  className={`flex flex-col items-center justify-center py-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                  className={`flex flex-col items-center justify-center py-1.5 [@media(max-height:700px)]:py-1 text-[10px] sm:text-[11px] font-medium transition-colors cursor-pointer ${
                     active
                       ? 'text-emerald-700 dark:text-emerald-400 bg-emerald-500/8'
                       : 'text-stone-500 dark:text-stone-400'
                   }`}
                 >
-                  <Icon className="w-4 h-4 mb-0.5" />
+                  <Icon className="w-4 h-4 [@media(max-height:700px)]:w-3.5 [@media(max-height:700px)]:h-3.5 mb-0.5" />
                   {item.label}
                 </button>
               );
@@ -292,7 +303,7 @@ function AppShell() {
         )}
       </header>
 
-      <main className="flex-1 min-h-0 max-w-[1600px] w-full mx-auto px-0 sm:px-4 py-2 overflow-hidden flex flex-col">
+      <main className="flex-1 min-h-0 max-w-[1600px] w-full mx-auto px-0 sm:px-4 py-1 sm:py-2 overflow-hidden flex flex-col">
         {sharedLoadError && (
           <Banner tone="error" className="mx-2 sm:mx-0 mb-2">
             {sharedLoadError}

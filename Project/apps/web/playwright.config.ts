@@ -21,6 +21,15 @@ export default defineConfig({
       name: 'mobile-chromium',
       use: { ...devices['Pixel 7'] },
     },
+    {
+      name: 'mobile-compact-360',
+      use: {
+        ...devices['Pixel 7'],
+        viewport: { width: 360, height: 640 },
+        screen: { width: 360, height: 640 },
+        deviceScaleFactor: 2,
+      },
+    },
   ],
   webServer: {
     command: `pnpm preview --port ${E2E_PORT} --host 127.0.0.1 --strictPort`,

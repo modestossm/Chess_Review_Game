@@ -39,7 +39,7 @@ export function PlayerBar({
 
   return (
     <div
-      className={`h-11 sm:h-12 shrink-0 flex items-center gap-2.5 px-2.5 py-1 rounded-lg border transition-colors ${
+      className={`h-9 [@media(min-height:720px)]:h-11 sm:h-12 shrink-0 flex items-center gap-2 sm:gap-2.5 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-lg border transition-colors ${
         isActiveTurn
           ? 'bg-surface-card border-line-strong border-l-[3px] border-l-emerald-600 dark:border-l-emerald-500'
           : 'bg-surface-subtle/80 border-line-subtle opacity-80'
@@ -48,7 +48,7 @@ export function PlayerBar({
       <Avatar
         name={name}
         src={avatarSrc}
-        size="md"
+        size="bar"
         fallbackPieceColor={color}
         slotTestId={avatarKind === 'human' ? 'player-avatar-slot' : undefined}
         imgTestId={
@@ -61,7 +61,7 @@ export function PlayerBar({
       />
 
       {/* Player identity + stacked captured pieces */}
-      <div className="flex-1 min-w-0 flex flex-col justify-center gap-0.5">
+      <div className="flex-1 min-w-0 flex flex-col justify-center gap-0 [@media(min-height:720px)]:gap-0.5">
         <div className="flex items-center gap-1.5 min-w-0">
           <span
             className={`w-2.5 h-2.5 rounded-[2px] border shrink-0 ${
@@ -83,8 +83,9 @@ export function PlayerBar({
             />
           )}
         </div>
-        <div className="min-h-[16px] flex items-center">
+        <div className="min-h-[14px] [@media(min-height:720px)]:min-h-[16px] flex items-center">
           <CapturedPiecesStrip
+            compact
             capturedPieces={capturedPieces}
             capturedColor={capturedColor}
             materialAdvantage={materialAdvantage}

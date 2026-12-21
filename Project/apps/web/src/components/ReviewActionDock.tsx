@@ -126,7 +126,7 @@ export function ReviewActionDock({
   }, [filteredPlies, moves]);
 
   const baseActionBtn =
-    'min-w-0 rounded-lg h-8 sm:h-9 flex items-center justify-center gap-1.5 px-2.5 text-xs font-medium leading-none whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer';
+    'min-w-0 rounded-lg h-8 sm:h-9 flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 text-[11px] sm:text-xs font-medium leading-none whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer';
 
   return (
     <div
@@ -197,7 +197,7 @@ export function ReviewActionDock({
 
       {/* 4-button helper action row */}
       {showActionButtons && (
-        <div className="grid grid-cols-[auto_minmax(0,1fr)_minmax(0,1.15fr)_minmax(0,1fr)] gap-1.5">
+        <div className="grid grid-cols-[auto_minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,1.05fr)] gap-1 sm:gap-1.5">
           <button
             type="button"
             data-testid="coach-retry-btn"

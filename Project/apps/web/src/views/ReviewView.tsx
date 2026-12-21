@@ -557,11 +557,11 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
   const hideBoardOnMobile = !isDesktopReview && reviewTab === 'ai' && mobileBoardCollapsed;
 
   return (
-    <div className="h-full min-h-0 flex flex-col lg:grid lg:grid-cols-[minmax(0,min(980px,calc(100dvh-85px)))_minmax(450px,520px)] lg:grid-rows-[minmax(0,auto)] lg:content-start gap-1.5 lg:gap-4 items-center lg:items-stretch justify-start lg:justify-center overflow-hidden">
+    <div className="h-full min-h-0 flex flex-col lg:grid lg:grid-cols-[minmax(0,min(980px,calc(100dvh-85px)))_minmax(450px,520px)] lg:grid-rows-[minmax(0,auto)] lg:content-start gap-1.5 lg:gap-4 items-center lg:items-stretch justify-start lg:justify-center overflow-hidden max-lg:[@media(max-height:740px)]:overflow-y-auto max-lg:[@media(max-height:740px)]:overscroll-contain">
       {!hideBoardOnMobile && (
         <div
           data-testid="review-board-column"
-          className="w-full max-w-[calc(100dvh-250px)] sm:max-w-[min(80vw,calc(100dvh-260px))] lg:max-w-none flex flex-col justify-start gap-1 lg:gap-1.5 shrink-0"
+          className="w-full max-w-[min(100vw,420px)] [@media(min-height:741px)]:max-w-[calc(100dvh-250px)] sm:[@media(min-height:741px)]:max-w-[min(80vw,calc(100dvh-260px))] lg:max-w-none flex flex-col justify-start gap-1 lg:gap-1.5 shrink-0"
         >
           <div className="w-full flex items-stretch gap-1 sm:gap-2">
             <EvalBar
@@ -634,9 +634,19 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
 
       <div
         data-testid="review-sidebar-container"
-        className="w-full px-2 sm:px-0 flex-1 min-h-0 overflow-hidden lg:overflow-visible lg:flex-none lg:relative lg:h-full"
+        className={`w-full px-2 sm:px-0 flex-1 min-h-0 overflow-hidden lg:overflow-visible lg:flex-none lg:relative lg:h-full ${
+          hideBoardOnMobile
+            ? ''
+            : 'max-lg:[@media(max-height:740px)]:flex-none max-lg:[@media(max-height:740px)]:shrink-0 max-lg:[@media(max-height:740px)]:overflow-visible max-lg:[@media(max-height:740px)]:pb-2'
+        }`}
       >
-        <div className="h-full min-h-0 flex flex-col gap-1 lg:[@media(min-height:780px)]:gap-1.5 lg:absolute lg:inset-0 overflow-hidden">
+        <div
+          className={`h-full min-h-0 flex flex-col gap-1 lg:[@media(min-height:780px)]:gap-1.5 lg:absolute lg:inset-0 overflow-hidden ${
+            hideBoardOnMobile
+              ? ''
+              : 'max-lg:[@media(max-height:740px)]:h-auto max-lg:[@media(max-height:740px)]:overflow-visible'
+          }`}
+        >
           <ReviewToolbar
             readOnlyShared={readOnlyShared}
             isAuthenticated={Boolean(user)}
@@ -790,7 +800,7 @@ export function ReviewView({ game, readOnlyShared = false, onGameUpdated }: Revi
               {displayedMoveForCard && (
                 <Card
                   testId="coach-card"
-                  className="flex-1 min-h-0 lg:flex-none lg:h-[116px] overflow-hidden flex flex-col px-2.5 py-1.5 lg:px-3 lg:py-2 gap-0.5 lg:gap-1"
+                  className="flex-1 min-h-[88px] lg:flex-none lg:h-[116px] overflow-hidden flex flex-col px-2.5 py-1.5 lg:px-3 lg:py-2 gap-0.5 lg:gap-1"
                 >
                   <div
                     data-testid="coach-card-header"

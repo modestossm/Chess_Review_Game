@@ -18,6 +18,7 @@ import {
   Download,
   Flag,
   Lightbulb,
+  ListOrdered,
   RefreshCw,
   Settings,
   Share2,
@@ -27,9 +28,10 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { ChessBoard, type BoardArrow } from '../components/ChessBoard';
+import { CompactMoveStrip } from '../components/CompactMoveStrip';
 import { MoveList } from '../components/MoveList';
 import { PlayerBar } from '../components/PlayerBar';
-import { Button, Card } from '../components/ui';
+import { Button, Card, Modal } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
 import { usePieceStyle } from '../contexts/PieceStyleContext';
 import { usePlayerProfile } from '../contexts/PlayerAvatarContext';
@@ -76,6 +78,7 @@ export function PlayView({
   const { profile } = usePlayerProfile();
   const { pieceStyle, setPieceStyle } = usePieceStyle();
   const isDesktopViewport = useMediaQuery('(min-width: 1280px)', true);
+  const isCompactMobile = useMediaQuery('(max-width: 767px) and (max-height: 720px)', false);
   const { copied: pgnCopied, copy: copyPgn } = useClipboardFeedback();
   const playMoveSound = useMoveSound();
   const userRef = useRef(user);
@@ -101,6 +104,7 @@ export function PlayView({
   const [engineError, setEngineError] = useState<string | null>(null);
   const [soundEnabled, setSoundEnabled] = useState(() => soundService.isEnabled());
   const [savedGame, setSavedGame] = useState<StoredGame | null>(null);
+  const [movesModalOpen, setMovesModalOpen] = useState(false);
   const [gameOverModalOpen, setGameOverModalOpen] = useState(false);
   const [postGameReview, setPostGameReview] = useState<BasicGameReview | null>(null);
   const [postGameStatsBusy, setPostGameStatsBusy] = useState(false);
@@ -640,6 +644,16 @@ export function PlayView({
       ? t.play.reason[effectiveGameOver.reason]
       : '';
 
+  const turnStatusText = effectiveGameOver.isOver
+    ? effectiveGameOver.result
+    : mode === 'bot'
+      ? livePosition.turn === humanColor
+        ? t.play.yourTurn
+        : t.play.botThinking
+      : livePosition.turn === 'w'
+        ? t.play.whiteTurn
+        : t.play.blackTurn;
+
   if (!gameStarted) {
     return (
       <PlaySetupCard
@@ -664,10 +678,10 @@ export function PlayView({
   }
 
   return (
-    <div className="h-full min-h-0 flex flex-col md:grid md:grid-cols-[minmax(0,min(760px,calc(100dvh-176px)))_minmax(260px,360px)] lg:grid-cols-[minmax(0,min(880px,calc(100dvh-176px)))_minmax(300px,400px)] md:grid-rows-[minmax(0,auto)] md:content-center gap-2 md:gap-4 items-center md:items-stretch justify-center overflow-hidden">
+    <div className="h-full min-h-0 flex flex-col md:grid md:grid-cols-[minmax(0,min(760px,calc(100dvh-176px)))_minmax(260px,360px)] lg:grid-cols-[minmax(0,min(880px,calc(100dvh-176px)))_minmax(300px,400px)] md:grid-rows-[minmax(0,auto)] md:content-center gap-1.5 [@media(min-height:720px)]:gap-2 md:gap-4 items-center md:items-stretch justify-center overflow-hidden">
       <div
         data-testid="play-board-column"
-        className="w-full max-w-[calc(100dvh-240px)] md:max-w-none flex flex-col justify-start gap-1.5 shrink-0 relative"
+        className="w-full max-w-[min(100vw,calc(100dvh-262px))] [@media(min-height:720px)]:max-w-[calc(100dvh-240px)] md:max-w-none flex flex-col justify-start gap-1 [@media(min-height:720px)]:gap-1.5 shrink-0 relative"
       >
         <div className="px-2 sm:px-0">
           <PlayerBar
@@ -774,8 +788,8 @@ export function PlayView({
         data-testid="play-moves-panel"
         className="w-full px-2 sm:px-0 flex-1 min-h-0 md:flex-none md:relative md:h-full"
       >
-        <div className="h-full md:absolute md:inset-0 flex flex-col gap-2 overflow-hidden">
-          {effectiveGameOver.isOver && !gameOverModalOpen && (
+        <div className="h-full md:absolute md:inset-0 flex flex-col gap-1.5 [@media(min-height:720px)]:gap-2 overflow-hidden">
+          {!isCompactMobile && effectiveGameOver.isOver && !gameOverModalOpen && (
             <div className="shrink-0 flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl border border-emerald-600/35 bg-emerald-500/8">
               <div className="min-w-0">
                 <p className="text-xs font-semibold truncate">
@@ -810,168 +824,107 @@ export function PlayView({
             </div>
           )}
 
-          <Card className="flex flex-1 min-h-0 flex-col p-2.5 sm:p-3 gap-2 overflow-hidden">
-            <div className="shrink-0 flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400 truncate">
-                  {t.play.movesTitle}
-                </h3>
-                <span className="text-xs text-stone-500 dark:text-stone-400">
-                  {effectiveGameOver.isOver
-                    ? effectiveGameOver.result
-                    : mode === 'bot'
-                      ? livePosition.turn === humanColor
-                        ? t.play.yourTurn
-                        : t.play.botThinking
-                      : livePosition.turn === 'w'
-                        ? t.play.whiteTurn
-                        : t.play.blackTurn}
-                </span>
-              </div>
+          {isCompactMobile ? (
+            <Card className="flex flex-1 min-h-0 flex-col justify-between p-1.5 gap-1.5 overflow-hidden">
+              <CompactMoveStrip
+                moves={moves}
+                activePly={activePlyForList}
+                statusText={turnStatusText}
+                onSelectPly={(ply) => setInspectPly(ply >= moves.length ? null : ply)}
+                onOpenFullList={() => setMovesModalOpen(true)}
+                openListLabel={t.play.movesTitle}
+              />
 
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={toggleSound}
-                  title={soundEnabled ? t.sound.on : t.sound.off}
-                  className="p-1.5 rounded-lg border border-line-strong bg-surface-subtle hover:bg-surface-inset transition-colors cursor-pointer"
-                >
-                  {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setManualFlip((f) => !f)}
-                  title={t.play.flipBoard}
-                  className="p-1.5 rounded-lg border border-line-strong bg-surface-subtle hover:bg-surface-inset transition-colors cursor-pointer"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                </button>
-                {isDesktopViewport && (
-                  <Button
-                    variant="secondary"
-                    size="xs"
-                    data-testid="open-setup-btn"
-                    onClick={returnToSetup}
-                    title={t.play.changeOptions}
-                  >
-                    <SlidersHorizontal className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">{t.play.changeOptions}</span>
-                  </Button>
-                )}
-              </div>
-            </div>
-
-            <MoveList
-              moves={moves}
-              activePly={activePlyForList}
-              onSelectPly={(ply) => setInspectPly(ply >= moves.length ? null : ply)}
-              emptyText={t.play.noMovesYet}
-            />
-
-            {isDesktopViewport ? (
-              <div className="shrink-0 flex flex-wrap gap-1.5 pt-2 border-t border-line-subtle">
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  data-testid="takeback-btn"
-                  disabled={!canTakeback}
-                  onClick={handleTakeback}
-                  title={t.play.takeback}
-                >
-                  <Undo2 className="w-3.5 h-3.5" />
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  data-testid="hint-btn"
-                  disabled={!canRequestHint}
-                  onClick={() => void handleRequestHint()}
-                  title={t.play.hint}
-                  className={
-                    hintArrow
-                      ? 'border-amber-500/45 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                      : ''
-                  }
-                >
-                  <Lightbulb className={`w-3.5 h-3.5 ${hintBusy ? 'animate-pulse' : ''}`} />
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  data-testid="resign-btn"
-                  disabled={effectiveGameOver.isOver || moves.length === 0}
-                  onClick={handleResign}
-                  className="hover:border-rose-500/40 hover:text-rose-600 dark:hover:text-rose-400"
-                >
-                  <Flag className="w-3.5 h-3.5" />
-                  {t.play.resign}
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  disabled={moves.length === 0}
-                  onClick={() => void handleExportPgn()}
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  {pgnCopied ? t.play.pgnCopied : t.play.exportPgn}
-                </Button>
-                {moves.length > 0 && !effectiveGameOver.isOver && (
-                  <Button
-                    variant="secondary"
-                    size="xs"
-                    onClick={() => void handleOpenReview()}
-                    className="flex-1 whitespace-nowrap"
-                  >
-                    {t.play.reviewGame}
-                  </Button>
-                )}
-              </div>
-            ) : (
               <div
                 data-testid="mobile-tablet-play-footer"
-                className="shrink-0 flex flex-col gap-2 pt-2 border-t border-line-subtle"
+                className="shrink-0 flex flex-col gap-1.5"
               >
-                <div className="grid grid-cols-3 gap-2">
-                  <button
-                    type="button"
-                    data-testid="resign-btn"
-                    title={t.play.resign}
-                    aria-label={t.play.resign}
-                    disabled={effectiveGameOver.isOver || moves.length === 0}
-                    onClick={handleResign}
-                    className="h-10 sm:h-11 rounded-lg flex items-center justify-center bg-surface-subtle hover:bg-surface-inset border border-line-strong text-stone-700 dark:text-stone-200 hover:text-rose-600 dark:hover:text-rose-400 active:scale-[0.98] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                  >
-                    <Flag className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="takeback-btn"
-                    title={t.play.takeback}
-                    aria-label={t.play.takeback}
-                    disabled={!canTakeback}
-                    onClick={handleTakeback}
-                    className="h-10 sm:h-11 rounded-lg flex items-center justify-center bg-surface-subtle hover:bg-surface-inset border border-line-strong text-stone-700 dark:text-stone-200 active:scale-[0.98] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                  >
-                    <Undo2 className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="hint-btn"
-                    title={t.play.hint}
-                    aria-label={t.play.hint}
-                    disabled={!canRequestHint}
-                    onClick={() => void handleRequestHint()}
-                    className={`h-10 sm:h-11 rounded-lg flex items-center justify-center border active:scale-[0.98] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer ${
-                      hintArrow
-                        ? 'bg-amber-500/12 border-amber-500/45 text-amber-600 dark:text-amber-300'
-                        : 'bg-surface-subtle hover:bg-surface-inset border-line-strong text-stone-700 dark:text-stone-200'
-                    }`}
-                  >
-                    <Lightbulb className={`w-4 h-4 ${hintBusy ? 'animate-pulse text-amber-500' : ''}`} />
-                  </button>
-                </div>
+                {effectiveGameOver.isOver && !gameOverModalOpen ? (
+                  <div className="flex items-center gap-1.5">
+                    <span className="shrink-0 h-9 px-2 rounded-lg border border-emerald-600/35 bg-emerald-500/8 font-mono text-xs font-bold text-emerald-700 dark:text-emerald-400 inline-flex items-center">
+                      {effectiveGameOver.result === '1/2-1/2' ? '½-½' : effectiveGameOver.result}
+                    </span>
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      data-testid="reopen-game-over-modal-btn"
+                      onClick={() => setGameOverModalOpen(true)}
+                      className="h-9 flex-1 whitespace-nowrap"
+                    >
+                      {t.play.viewSummary}
+                    </Button>
+                    <Button
+                      variant="primary"
+                      size="xs"
+                      data-testid="compact-review-game-btn"
+                      onClick={handleOpenReview}
+                      disabled={moves.length === 0}
+                      className="h-9 flex-1 whitespace-nowrap"
+                    >
+                      {t.play.reviewGame}
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="resign-btn"
+                      title={t.play.resign}
+                      aria-label={t.play.resign}
+                      disabled={effectiveGameOver.isOver || moves.length === 0}
+                      onClick={handleResign}
+                      className="h-9 rounded-lg flex items-center justify-center bg-surface-subtle hover:bg-surface-inset border border-line-strong text-stone-700 dark:text-stone-200 hover:text-rose-600 dark:hover:text-rose-400 active:scale-[0.98] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                    >
+                      <Flag className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="takeback-btn"
+                      title={t.play.takeback}
+                      aria-label={t.play.takeback}
+                      disabled={!canTakeback}
+                      onClick={handleTakeback}
+                      className="h-9 rounded-lg flex items-center justify-center bg-surface-subtle hover:bg-surface-inset border border-line-strong text-stone-700 dark:text-stone-200 active:scale-[0.98] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                    >
+                      <Undo2 className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="hint-btn"
+                      title={t.play.hint}
+                      aria-label={t.play.hint}
+                      disabled={!canRequestHint}
+                      onClick={() => void handleRequestHint()}
+                      className={`h-9 rounded-lg flex items-center justify-center border active:scale-[0.98] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer ${
+                        hintArrow
+                          ? 'bg-amber-500/12 border-amber-500/45 text-amber-600 dark:text-amber-300'
+                          : 'bg-surface-subtle hover:bg-surface-inset border-line-strong text-stone-700 dark:text-stone-200'
+                      }`}
+                    >
+                      <Lightbulb className={`w-4 h-4 ${hintBusy ? 'animate-pulse text-amber-500' : ''}`} />
+                    </button>
+                  </div>
+                )}
 
-                <div className="flex items-center gap-4 px-1 pt-0.5">
+                <div className="flex items-center justify-around pt-1 border-t border-line-subtle">
+                  <button
+                    type="button"
+                    onClick={toggleSound}
+                    title={soundEnabled ? t.sound.on : t.sound.off}
+                    aria-label={soundEnabled ? t.sound.on : t.sound.off}
+                    className="h-7 w-9 rounded-md flex items-center justify-center text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100 hover:bg-surface-inset transition cursor-pointer"
+                  >
+                    {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setManualFlip((f) => !f)}
+                    title={t.play.flipBoard}
+                    aria-label={t.play.flipBoard}
+                    className="h-7 w-9 rounded-md flex items-center justify-center text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100 hover:bg-surface-inset transition cursor-pointer"
+                  >
+                    <RefreshCw className="w-4 h-4" />
+                  </button>
                   <button
                     type="button"
                     data-testid="share-pgn-btn"
@@ -979,7 +932,7 @@ export function PlayView({
                     aria-label={t.play.sharePgn}
                     disabled={moves.length === 0}
                     onClick={() => void handleExportPgn()}
-                    className={`p-1 rounded transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                    className={`h-7 w-9 rounded-md flex items-center justify-center transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed hover:bg-surface-inset ${
                       pgnCopied
                         ? 'text-emerald-600 dark:text-emerald-400'
                         : 'text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100'
@@ -994,7 +947,7 @@ export function PlayView({
                     aria-label={t.play.downloadPgn}
                     disabled={moves.length === 0}
                     onClick={handleDownloadPgn}
-                    className="p-1 rounded text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100 disabled:opacity-35 disabled:cursor-not-allowed transition cursor-pointer"
+                    className="h-7 w-9 rounded-md flex items-center justify-center text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100 hover:bg-surface-inset disabled:opacity-35 disabled:cursor-not-allowed transition cursor-pointer"
                   >
                     <Download className="w-4 h-4" />
                   </button>
@@ -1004,16 +957,234 @@ export function PlayView({
                     title={t.play.changeOptions}
                     aria-label={t.play.changeOptions}
                     onClick={returnToSetup}
-                    className="p-1 rounded text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100 transition cursor-pointer"
+                    className="h-7 w-9 rounded-md flex items-center justify-center text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100 hover:bg-surface-inset transition cursor-pointer"
                   >
                     <Settings className="w-4 h-4" />
                   </button>
                 </div>
               </div>
-            )}
-          </Card>
+            </Card>
+          ) : (
+            <Card className="flex flex-1 min-h-0 flex-col p-2.5 sm:p-3 gap-2 overflow-hidden">
+              <div className="shrink-0 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400 truncate">
+                    {t.play.movesTitle}
+                  </h3>
+                  <span className="text-xs text-stone-500 dark:text-stone-400">
+                    {turnStatusText}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={toggleSound}
+                    title={soundEnabled ? t.sound.on : t.sound.off}
+                    className="p-1.5 rounded-lg border border-line-strong bg-surface-subtle hover:bg-surface-inset transition-colors cursor-pointer"
+                  >
+                    {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setManualFlip((f) => !f)}
+                    title={t.play.flipBoard}
+                    className="p-1.5 rounded-lg border border-line-strong bg-surface-subtle hover:bg-surface-inset transition-colors cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  </button>
+                  {isDesktopViewport && (
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      data-testid="open-setup-btn"
+                      onClick={returnToSetup}
+                      title={t.play.changeOptions}
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">{t.play.changeOptions}</span>
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              <MoveList
+                moves={moves}
+                activePly={activePlyForList}
+                onSelectPly={(ply) => setInspectPly(ply >= moves.length ? null : ply)}
+                emptyText={t.play.noMovesYet}
+              />
+
+              {isDesktopViewport ? (
+                <div className="shrink-0 flex flex-wrap gap-1.5 pt-2 border-t border-line-subtle">
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    data-testid="takeback-btn"
+                    disabled={!canTakeback}
+                    onClick={handleTakeback}
+                    title={t.play.takeback}
+                  >
+                    <Undo2 className="w-3.5 h-3.5" />
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    data-testid="hint-btn"
+                    disabled={!canRequestHint}
+                    onClick={() => void handleRequestHint()}
+                    title={t.play.hint}
+                    className={
+                      hintArrow
+                        ? 'border-amber-500/45 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                        : ''
+                    }
+                  >
+                    <Lightbulb className={`w-3.5 h-3.5 ${hintBusy ? 'animate-pulse' : ''}`} />
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    data-testid="resign-btn"
+                    disabled={effectiveGameOver.isOver || moves.length === 0}
+                    onClick={handleResign}
+                    className="hover:border-rose-500/40 hover:text-rose-600 dark:hover:text-rose-400"
+                  >
+                    <Flag className="w-3.5 h-3.5" />
+                    {t.play.resign}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    disabled={moves.length === 0}
+                    onClick={() => void handleExportPgn()}
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    {pgnCopied ? t.play.pgnCopied : t.play.exportPgn}
+                  </Button>
+                  {moves.length > 0 && !effectiveGameOver.isOver && (
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      onClick={() => void handleOpenReview()}
+                      className="flex-1 whitespace-nowrap"
+                    >
+                      {t.play.reviewGame}
+                    </Button>
+                  )}
+                </div>
+              ) : (
+                <div
+                  data-testid="mobile-tablet-play-footer"
+                  className="shrink-0 flex flex-col gap-2 pt-2 border-t border-line-subtle"
+                >
+                  <div className="grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      data-testid="resign-btn"
+                      title={t.play.resign}
+                      aria-label={t.play.resign}
+                      disabled={effectiveGameOver.isOver || moves.length === 0}
+                      onClick={handleResign}
+                      className="h-10 sm:h-11 rounded-lg flex items-center justify-center bg-surface-subtle hover:bg-surface-inset border border-line-strong text-stone-700 dark:text-stone-200 hover:text-rose-600 dark:hover:text-rose-400 active:scale-[0.98] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                    >
+                      <Flag className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="takeback-btn"
+                      title={t.play.takeback}
+                      aria-label={t.play.takeback}
+                      disabled={!canTakeback}
+                      onClick={handleTakeback}
+                      className="h-10 sm:h-11 rounded-lg flex items-center justify-center bg-surface-subtle hover:bg-surface-inset border border-line-strong text-stone-700 dark:text-stone-200 active:scale-[0.98] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                    >
+                      <Undo2 className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="hint-btn"
+                      title={t.play.hint}
+                      aria-label={t.play.hint}
+                      disabled={!canRequestHint}
+                      onClick={() => void handleRequestHint()}
+                      className={`h-10 sm:h-11 rounded-lg flex items-center justify-center border active:scale-[0.98] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer ${
+                        hintArrow
+                          ? 'bg-amber-500/12 border-amber-500/45 text-amber-600 dark:text-amber-300'
+                          : 'bg-surface-subtle hover:bg-surface-inset border-line-strong text-stone-700 dark:text-stone-200'
+                      }`}
+                    >
+                      <Lightbulb className={`w-4 h-4 ${hintBusy ? 'animate-pulse text-amber-500' : ''}`} />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-4 px-1 pt-0.5">
+                    <button
+                      type="button"
+                      data-testid="share-pgn-btn"
+                      title={pgnCopied ? t.play.pgnCopied : t.play.sharePgn}
+                      aria-label={t.play.sharePgn}
+                      disabled={moves.length === 0}
+                      onClick={() => void handleExportPgn()}
+                      className={`p-1 rounded transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                        pgnCopied
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100'
+                      }`}
+                    >
+                      <Share2 className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="download-pgn-btn"
+                      title={t.play.downloadPgn}
+                      aria-label={t.play.downloadPgn}
+                      disabled={moves.length === 0}
+                      onClick={handleDownloadPgn}
+                      className="p-1 rounded text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100 disabled:opacity-35 disabled:cursor-not-allowed transition cursor-pointer"
+                    >
+                      <Download className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="open-setup-btn"
+                      title={t.play.changeOptions}
+                      aria-label={t.play.changeOptions}
+                      onClick={returnToSetup}
+                      className="p-1 rounded text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100 transition cursor-pointer"
+                    >
+                      <Settings className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </Card>
+          )}
         </div>
       </div>
+
+      <Modal
+        open={movesModalOpen}
+        onClose={() => setMovesModalOpen(false)}
+        size="sm"
+        closeLabel={t.play.closeModal}
+        title={
+          <span className="inline-flex items-center gap-1.5">
+            <ListOrdered className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            {t.play.movesTitle} ({moves.length})
+          </span>
+        }
+      >
+        <MoveList
+          moves={moves}
+          activePly={activePlyForList}
+          onSelectPly={(ply) => {
+            setInspectPly(ply >= moves.length ? null : ply);
+            setMovesModalOpen(false);
+          }}
+          emptyText={t.play.noMovesYet}
+        />
+      </Modal>
 
       {effectiveGameOver.isOver && (
         <GameOverModal

@@ -218,6 +218,7 @@ export const ptBR = {
     movesModalBtn: 'Lances',
     movesModalTitle: 'Lances da partida',
     statsBtn: 'Estatísticas',
+    moreActions: 'Mais ações',
     clearFilter: 'Limpar filtro',
     filterByCategoryHint: 'Filtrar lances desta categoria',
     closeMovesModal: 'Fechar',

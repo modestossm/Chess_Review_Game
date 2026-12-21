@@ -149,14 +149,14 @@ export default function BotSelectorModal({
       {/* Main split body: Left/Top Live 3D Three.js Stage + Right/Bottom 14-Bot Roster Grid */}
       <div className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-[minmax(310px,370px)_minmax(0,1fr)] overflow-hidden">
         {/* Live 3D Showcase Column */}
-        <div className="shrink-0 lg:shrink lg:h-full flex flex-col gap-2 lg:gap-2.5 p-2.5 sm:p-3 lg:p-4 border-b lg:border-b-0 lg:border-r border-line-subtle bg-surface-subtle/40">
+        <div className="shrink-0 lg:shrink lg:h-full flex flex-col gap-1.5 [@media(min-height:701px)]:gap-2 lg:gap-2.5 p-2 [@media(min-height:701px)]:p-2.5 sm:p-3 lg:p-4 border-b lg:border-b-0 lg:border-r border-line-subtle bg-surface-subtle/40">
           <BotThreeStage
             spec={stageSpec}
-            className="h-[156px] sm:h-[195px] lg:h-auto lg:flex-1 lg:min-h-[260px]"
+            className="h-[104px] [@media(min-height:701px)]:h-[156px] sm:h-[195px] lg:h-auto lg:flex-1 lg:min-h-[260px]"
           />
 
           {/* Focused bot metadata + Threat Level bar */}
-          <div className="shrink-0 rounded-xl border border-line-subtle bg-surface-card px-2.5 py-2 lg:p-3 space-y-1.5 lg:space-y-2">
+          <div className="shrink-0 rounded-xl border border-line-subtle bg-surface-card px-2 py-1.5 [@media(min-height:701px)]:px-2.5 [@media(min-height:701px)]:py-2 lg:p-3 space-y-1 [@media(min-height:701px)]:space-y-1.5 lg:space-y-2">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 flex-wrap">
@@ -328,7 +328,7 @@ export default function BotSelectorModal({
           </div>
 
           {/* Single unified confirmation footer (works cleanly on both Mobile & Desktop) */}
-          <div className="shrink-0 flex items-center justify-between gap-3 px-3 sm:px-4 py-2.5 border-t border-line-subtle bg-surface-card">
+          <div className="shrink-0 flex items-center justify-between gap-2 sm:gap-3 px-2.5 sm:px-4 py-2 sm:py-2.5 border-t border-line-subtle bg-surface-card">
             <div className="min-w-0 flex items-center gap-2">
               <div className="w-8 h-8 rounded-lg overflow-hidden border border-line-strong bg-[#151412] shrink-0">
                 <img
@@ -356,9 +356,9 @@ export default function BotSelectorModal({
               size="md"
               data-testid="confirm-bot-btn"
               onClick={() => handleConfirm(focusedId)}
-              className="shrink-0 px-4"
+              className="shrink-0 px-3 sm:px-4 text-xs sm:text-sm"
             >
-              <Swords className="w-4 h-4" />
+              <Swords className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
               <span>{t.play.botSelector.confirmBtn.replace('{name}', committedCopy.name)}</span>
             </Button>
           </div>
