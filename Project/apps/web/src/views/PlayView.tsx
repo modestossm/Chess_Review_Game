@@ -97,6 +97,7 @@ export function PlayView({
   const [hintArrow, setHintArrow] = useState<BoardArrow | null>(null);
   const [hintBusy, setHintBusy] = useState(false);
   const [botThinking, setBotThinking] = useState(false);
+  const [botRetryNonce, setBotRetryNonce] = useState(0);
   const [engineError, setEngineError] = useState<string | null>(null);
   const [soundEnabled, setSoundEnabled] = useState(() => soundService.isEnabled());
   const [savedGame, setSavedGame] = useState<StoredGame | null>(null);
@@ -406,6 +407,7 @@ export function PlayView({
     };
   }, [
     activeProfile,
+    botRetryNonce,
     currentFen,
     effectiveGameOver.isOver,
     gameStarted,
@@ -736,9 +738,29 @@ export function PlayView({
         </div>
 
         {(premove || engineError) && (
-          <div className="pointer-events-none absolute bottom-10 left-1/2 -translate-x-1/2 z-30 w-max max-w-[92%] rounded-full bg-surface-card/95 border border-line-strong px-3 py-1 text-center shadow-sm">
+          <div
+            className={`${
+              engineError ? 'pointer-events-auto' : 'pointer-events-none'
+            } absolute bottom-10 left-1/2 -translate-x-1/2 z-30 w-max max-w-[92%] rounded-full bg-surface-card/95 border border-line-strong px-3 py-1 text-center shadow-sm flex items-center gap-2`}
+          >
             {engineError ? (
-              <p className="text-[11px] text-rose-600 dark:text-rose-400 font-medium">{engineError}</p>
+              <>
+                <p className="text-[11px] text-rose-600 dark:text-rose-400 font-medium">
+                  {engineError}
+                </p>
+                <button
+                  type="button"
+                  data-testid="retry-bot-move-btn"
+                  onClick={() => {
+                    resetEngineWorker();
+                    setEngineError(null);
+                    setBotRetryNonce((n) => n + 1);
+                  }}
+                  className="shrink-0 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                >
+                  {t.play.engineRetry}
+                </button>
+              </>
             ) : (
               <p className="text-[11px] text-stone-700 dark:text-stone-200 font-medium">
                 {t.play.premoveQueued}

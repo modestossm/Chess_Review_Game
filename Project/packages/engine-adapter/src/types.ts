@@ -6,7 +6,17 @@ export type SideToMove = 'w' | 'b';
 export interface UciTransport {
   send(command: string): void;
   onMessage(listener: (line: string) => void): () => void;
+  onError?(listener: (error: Error) => void): () => void;
   terminate(): void;
+}
+
+export interface UciEngineOptions {
+  /** Hash table size in MB (e.g. 8–16 MB on low-memory mobile devices). */
+  hashMb?: number;
+  /** Maximum time to wait for `uciok` / `readyok` handshake before failing. */
+  initTimeoutMs?: number;
+  /** Default maximum time to wait for a `go` search to finish before failing. */
+  commandTimeoutMs?: number;
 }
 
 /**
@@ -37,6 +47,7 @@ export interface AnalyzeOptions {
   depth?: number;
   movetimeMs?: number;
   multiPv?: number;
+  timeoutMs?: number;
   signal?: AbortSignal;
 }
 

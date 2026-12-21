@@ -78,6 +78,7 @@ export const ptBR = {
     },
     choosePromotion: 'Escolha a peça da promoção',
     engineError: 'Não foi possível iniciar o Stockfish no navegador.',
+    engineRetry: 'Tentar novamente',
     materialRuleTooltip:
       'Contagem padrão do xadrez: Peão = 1, Cavalo = 3, Bispo = 3, Torre = 5, Dama = 9',
     viewSummary: 'Ver resumo',

@@ -18,6 +18,7 @@ const entries = fs.readdirSync(binDir);
 
 const jsFile = entries.find((f) => f.endsWith('-lite-single.js'));
 const wasmFile = entries.find((f) => f.endsWith('-lite-single.wasm'));
+const asmFile = entries.find((f) => f.endsWith('-asm.js')) ?? null;
 
 if (!jsFile || !wasmFile) {
   throw new Error(
@@ -29,6 +30,9 @@ const publicStockfishDir = path.join(webRoot, 'public', 'stockfish');
 fs.mkdirSync(publicStockfishDir, { recursive: true });
 fs.copyFileSync(path.join(binDir, jsFile), path.join(publicStockfishDir, jsFile));
 fs.copyFileSync(path.join(binDir, wasmFile), path.join(publicStockfishDir, wasmFile));
+if (asmFile) {
+  fs.copyFileSync(path.join(binDir, asmFile), path.join(publicStockfishDir, asmFile));
+}
 
 // Copy exact GPLv3 license text distributed with Stockfish
 const copyingPath = path.join(stockfishDir, 'Copying.txt');
@@ -48,7 +52,11 @@ export const STOCKFISH_VERSION = ${JSON.stringify(stockfishPkg.version)};
 export const STOCKFISH_BUILD_VERSION = ${JSON.stringify(String(stockfishPkg.buildVersion ?? stockfishPkg.version))};
 export const STOCKFISH_JS_FILE = ${JSON.stringify(jsFile)};
 export const STOCKFISH_WASM_FILE = ${JSON.stringify(wasmFile)};
+export const STOCKFISH_ASM_FILE = ${JSON.stringify(asmFile)};
 export const STOCKFISH_WORKER_URL = ${JSON.stringify(`/stockfish/${jsFile}`)};
+export const STOCKFISH_ASM_WORKER_URL = ${JSON.stringify(asmFile ? `/stockfish/${asmFile}` : null)};
 `;
 fs.writeFileSync(path.join(generatedDir, 'stockfishAsset.ts'), generatedTs, 'utf8');
-console.log(`Copied Stockfish ${stockfishPkg.version} (${jsFile}, ${wasmFile}) to public/stockfish/`);
+console.log(
+  `Copied Stockfish ${stockfishPkg.version} (${[jsFile, wasmFile, asmFile].filter(Boolean).join(', ')}) to public/stockfish/`,
+);

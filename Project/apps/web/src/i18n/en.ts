@@ -80,6 +80,7 @@ export const en: TranslationDict = {
     },
     choosePromotion: 'Choose promotion piece',
     engineError: 'Could not start Stockfish in the browser.',
+    engineRetry: 'Retry',
     materialRuleTooltip:
       'Standard chess piece values: Pawn = 1, Knight = 3, Bishop = 3, Rook = 5, Queen = 9',
     viewSummary: 'View summary',

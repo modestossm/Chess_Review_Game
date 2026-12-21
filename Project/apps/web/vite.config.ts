@@ -69,7 +69,21 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,webp,svg,wasm,txt}'],
+        globIgnores: ['**/stockfish-*-asm.js'],
         maximumFileSizeToCacheInBytes: 15 * 1024 * 1024,
+        runtimeCaching: [
+          {
+            urlPattern: /\/stockfish\/stockfish-.*-asm\.js$/,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'stockfish-asm-fallback',
+              expiration: {
+                maxEntries: 2,
+                maxAgeSeconds: 60 * 60 * 24 * 30,
+              },
+            },
+          },
+        ],
       },
     }),
   ],

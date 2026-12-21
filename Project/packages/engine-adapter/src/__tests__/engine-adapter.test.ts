@@ -1,12 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { BOT_PROFILES, getBotProfileById, selectBotMoveFromLines } from '../botProfiles.js';
 import type { EngineLine, UciTransport } from '../types.js';
-import { EngineAbortedError, UciEngine } from '../uciEngine.js';
+import {
+  EngineAbortedError,
+  EngineCrashError,
+  EngineTimeoutError,
+  UciEngine,
+} from '../uciEngine.js';
 import { parseBestMoveLine, parseUciInfoLine } from '../uciParser.js';
 
 class MockUciTransport implements UciTransport {
   public sent: string[] = [];
   private listeners = new Set<(line: string) => void>();
+  private errorListeners = new Set<(err: Error) => void>();
   public onCommand?: (cmd: string, emit: (line: string) => void) => void;
 
   public send(command: string): void {
@@ -20,6 +26,12 @@ class MockUciTransport implements UciTransport {
     }
   }
 
+  public emitError(err: Error): void {
+    for (const listener of this.errorListeners) {
+      listener(err);
+    }
+  }
+
   public onMessage(listener: (line: string) => void): () => void {
     this.listeners.add(listener);
     return () => {
@@ -27,8 +39,16 @@ class MockUciTransport implements UciTransport {
     };
   }
 
+  public onError(listener: (err: Error) => void): () => void {
+    this.errorListeners.add(listener);
+    return () => {
+      this.errorListeners.delete(listener);
+    };
+  }
+
   public terminate(): void {
     this.listeners.clear();
+    this.errorListeners.clear();
   }
 }
 
@@ -217,5 +237,93 @@ describe('UciEngine', () => {
     );
     setTimeout(() => controller.abort(), 5);
     await expect(pending).rejects.toThrowError(EngineAbortedError);
+  });
+
+  it('configures Hash option and rejects immediately on worker crash', async () => {
+    const transport = new MockUciTransport();
+    transport.onCommand = (cmd, emit) => {
+      if (cmd === 'uci') queueMicrotask(() => emit('uciok'));
+      if (cmd === 'isready') queueMicrotask(() => emit('readyok'));
+    };
+
+    const engine = new UciEngine(transport, { hashMb: 8 });
+    await engine.init();
+    expect(transport.sent).toContain('setoption name Hash value 8');
+
+    const pending = engine.analyzePosition(
+      'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+      { depth: 10 },
+    );
+    queueMicrotask(() => transport.emitError(new Error('WASM OOM')));
+    await expect(pending).rejects.toThrowError(EngineCrashError);
+  });
+
+  it('times out hung init and flushes or times out hung go commands', async () => {
+    const hungInitTransport = new MockUciTransport();
+    const hungInitEngine = new UciEngine(hungInitTransport, { initTimeoutMs: 30 });
+    await expect(hungInitEngine.init()).rejects.toThrowError(EngineTimeoutError);
+
+    // Search that responds to stop during grace period still resolves cleanly
+    const stopGraceTransport = new MockUciTransport();
+    stopGraceTransport.onCommand = (cmd, emit) => {
+      if (cmd === 'uci') queueMicrotask(() => emit('uciok'));
+      if (cmd === 'isready') queueMicrotask(() => emit('readyok'));
+      if (cmd === 'stop') queueMicrotask(() => emit('bestmove g1f3'));
+    };
+    const graceEngine = new UciEngine(stopGraceTransport, { commandTimeoutMs: 30 });
+    const graceResult = await graceEngine.analyzePosition(
+      'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+      { depth: 10, timeoutMs: 30 },
+    );
+    expect(graceResult.bestMove).toBe('g1f3');
+    expect(stopGraceTransport.sent).toContain('stop');
+
+    // Search where worker ignores even stop rejects with EngineTimeoutError
+    const frozenTransport = new MockUciTransport();
+    frozenTransport.onCommand = (cmd, emit) => {
+      if (cmd === 'uci') queueMicrotask(() => emit('uciok'));
+      if (cmd === 'isready') queueMicrotask(() => emit('readyok'));
+    };
+    const frozenEngine = new UciEngine(frozenTransport, { commandTimeoutMs: 25 });
+    await expect(
+      frozenEngine.analyzePosition(
+        'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+        { depth: 10, timeoutMs: 25 },
+      ),
+    ).rejects.toThrowError(EngineTimeoutError);
+  });
+
+  it('drains stale output with isready after an aborted search', async () => {
+    const transport = new MockUciTransport();
+    let goCount = 0;
+    transport.onCommand = (cmd, emit) => {
+      if (cmd === 'uci') queueMicrotask(() => emit('uciok'));
+      if (cmd === 'isready') queueMicrotask(() => emit('readyok'));
+      if (cmd === 'stop') {
+        // Delayed bestmove from aborted search
+        setTimeout(() => emit('bestmove a2a3'), 10);
+      }
+      if (cmd.startsWith('go ')) {
+        goCount += 1;
+        if (goCount === 2) {
+          queueMicrotask(() => emit('bestmove d2d4'));
+        }
+      }
+    };
+
+    const engine = new UciEngine(transport);
+    const controller = new AbortController();
+    const first = engine.analyzePosition(
+      'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+      { signal: controller.signal },
+    );
+    setTimeout(() => controller.abort(), 5);
+    await expect(first).rejects.toThrowError(EngineAbortedError);
+
+    const second = await engine.analyzePosition(
+      'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+    );
+    expect(second.bestMove).toBe('d2d4');
+    expect(transport.sent.filter((cmd) => cmd === 'isready').length).toBeGreaterThanOrEqual(2);
   });
 });
