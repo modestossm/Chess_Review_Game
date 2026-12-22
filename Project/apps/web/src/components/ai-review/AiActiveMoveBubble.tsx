@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react';
 import type { CompactMoveDigest, HolisticGameDigest, ReviewedMove } from '@chess/review-core';
 import { ChevronDown, ChevronUp, GraduationCap, ListOrdered } from 'lucide-react';
 import { useI18n } from '../../i18n/I18nContext';
+import { describeSanMove } from '../../services/aiCoach';
 import { MoveCategoryBadge } from '../ReviewStatsCard';
 import type { StudyLabLaunchRequest } from '../StudyBoardModal';
+import { AiFormattedText } from './AiFormattedText';
 
 interface AiActiveMoveBubbleProps {
   activePly: number;
@@ -40,7 +42,7 @@ export function AiActiveMoveBubble({
   onExplainRoutineMove,
   onOpenStudyLab,
 }: AiActiveMoveBubbleProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [bubbleExpanded, setBubbleExpanded] = useState(false);
 
   useEffect(() => {
@@ -57,40 +59,36 @@ export function AiActiveMoveBubble({
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 min-w-0">
               <MoveCategoryBadge compact category={activeMoveDigest.category} showLabel={false} />
-              <span className="font-mono font-extrabold text-xs shrink-0">
+              <span className="font-semibold text-xs text-stone-900 dark:text-stone-100 truncate">
+                {describeSanMove(activeMoveDigest.label, locale)}
+              </span>
+              <span className="font-mono text-[10.5px] px-1.5 py-0.2 rounded bg-surface-card border border-line-subtle text-stone-600 dark:text-stone-300 shrink-0">
                 {activeMoveDigest.label}
               </span>
-              <span className="font-mono text-[10px] text-stone-500 dark:text-stone-400 shrink-0">
+              <span className="hidden sm:inline font-mono text-[10px] text-stone-500 dark:text-stone-400 shrink-0">
                 {activeMoveDigest.evalBefore}→{activeMoveDigest.evalAfter}
               </span>
-              <span className="hidden sm:inline-flex px-1.5 py-0.5 rounded bg-stone-200/80 dark:bg-stone-800 text-[10px] font-semibold text-stone-600 dark:text-stone-300 shrink-0">
-                {t.review.phases[activeMoveDigest.phase]}
-              </span>
             </div>
-            <span
-              className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase shrink-0 ${
-                activeMoveAiNote
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-stone-300/80 dark:bg-stone-700 text-stone-700 dark:text-stone-200'
-              }`}
-            >
-              {activeMoveAiNote ? 'IA' : 'Stockfish'}
+            <span className="px-1.5 py-0.5 rounded-md border border-line-subtle bg-surface-card text-[10px] font-semibold text-stone-600 dark:text-stone-300 shrink-0">
+              {activeMoveAiNote ? 'IA' : 'Stockfish'} · {t.review.phases[activeMoveDigest.phase]}
             </span>
           </div>
 
           <div className={bubbleExpanded ? 'max-h-[140px] overflow-y-auto space-y-1' : 'space-y-0.5'}>
-            <p
+            <div
               data-testid="active-move-bubble-text"
-              className={`text-[11px] text-stone-800 dark:text-stone-100 leading-snug ${
-                bubbleExpanded ? '' : 'line-clamp-2'
-              }`}
+              className={bubbleExpanded ? '' : 'line-clamp-2'}
             >
-              {activeMoveAiNote?.contextNote ?? activeMoveLocalText}
-            </p>
+              <AiFormattedText
+                text={activeMoveAiNote?.contextNote ?? activeMoveLocalText}
+                className="text-[11px] text-stone-800 dark:text-stone-100 leading-snug"
+              />
+            </div>
             {bubbleExpanded && activeMoveAiNote?.connectionToGame && (
-              <p className="text-[10px] text-emerald-700 dark:text-emerald-300 leading-snug">
-                ↳ {activeMoveAiNote.connectionToGame}
-              </p>
+              <AiFormattedText
+                text={`↳ ${activeMoveAiNote.connectionToGame}`}
+                className="text-[10.5px] text-stone-600 dark:text-stone-300 leading-snug"
+              />
             )}
           </div>
 

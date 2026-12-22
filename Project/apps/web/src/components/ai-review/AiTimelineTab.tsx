@@ -9,6 +9,7 @@ import {
 } from '@chess/review-core';
 import { useI18n } from '../../i18n/I18nContext';
 import { CATEGORY_VISUALS } from '../categoryVisuals';
+import { AiFormattedText } from './AiFormattedText';
 
 const CRITICAL_CATS = new Set(['brilliant', 'great', 'inaccuracy', 'mistake', 'miss', 'blunder']);
 type MoveTimelineFilter = 'all' | 'commented' | 'critical';
@@ -149,11 +150,15 @@ export function AiTimelineTab({
                   </div>
                   {note ? (
                     <div className="mt-1 space-y-0.5 text-[11px] leading-snug">
-                      <p className="text-stone-800 dark:text-stone-100">{note.contextNote}</p>
+                      <AiFormattedText
+                        text={note.contextNote}
+                        className="text-stone-800 dark:text-stone-100"
+                      />
                       {note.connectionToGame && (
-                        <p className="text-[10px] text-emerald-700 dark:text-emerald-300">
-                          ↳ {note.connectionToGame}
-                        </p>
+                        <AiFormattedText
+                          text={`↳ ${note.connectionToGame}`}
+                          className="text-[10.5px] text-stone-600 dark:text-stone-400"
+                        />
                       )}
                     </div>
                   ) : (

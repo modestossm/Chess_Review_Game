@@ -20,6 +20,7 @@ import {
   type MoveCategory,
   type ReviewedMove,
 } from '@chess/review-core';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { AiReviewPanel } from '../components/AiReviewPanel';
 import { ChessBoard, type BoardArrow } from '../components/ChessBoard';
 import { EvalBar } from '../components/EvalBar';
@@ -610,26 +611,57 @@ export function ReviewView({
             {!hideBoardOnMobile && (
               <div
                 data-testid="review-board-column"
-                className="w-full max-w-[min(100vw,calc(100dvh-340px))] mx-auto flex items-stretch gap-1 shrink-0"
+                className="w-full max-w-[min(100vw,calc(100dvh-372px))] mx-auto flex flex-col gap-1 shrink-0"
               >
-                <EvalBar
-                  score={evalBarData.score}
-                  whiteWinPercent={evalBarData.whiteWinPercent}
-                  flipped={flipped}
-                />
-                <div className="flex-1 min-w-0">
-                  <ChessBoard
-                    fen={effectiveFen}
+                <div className="w-full flex items-stretch gap-1">
+                  <EvalBar
+                    score={evalBarData.score}
+                    whiteWinPercent={evalBarData.whiteWinPercent}
                     flipped={flipped}
-                    interactive={false}
-                    allowedColor="both"
-                    allowDrawing={false}
-                    lastMove={lastMoveHighlight}
-                    bestMoveArrow={bestMoveArrow}
-                    moveBadge={boardMoveBadge}
-                    onMove={() => false}
-                    promotionPromptLabel={t.play.choosePromotion}
                   />
+                  <div className="flex-1 min-w-0">
+                    <ChessBoard
+                      fen={effectiveFen}
+                      flipped={flipped}
+                      interactive={false}
+                      allowedColor="both"
+                      allowDrawing={false}
+                      lastMove={lastMoveHighlight}
+                      bestMoveArrow={bestMoveArrow}
+                      moveBadge={boardMoveBadge}
+                      onMove={() => false}
+                      promotionPromptLabel={t.play.choosePromotion}
+                    />
+                  </div>
+                </div>
+
+                <div
+                  data-testid="mobile-ai-move-nav"
+                  className="flex items-center justify-between gap-2 rounded-lg border border-line-subtle bg-surface-card px-2 py-1"
+                >
+                  <button
+                    type="button"
+                    disabled={!canGoBackward}
+                    onClick={goPrevPly}
+                    className="h-7 px-2 rounded-md border border-line-strong bg-surface-subtle hover:bg-surface-inset text-[11px] font-semibold text-stone-800 dark:text-stone-100 inline-flex items-center gap-0.5 disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                    <span>{t.review.studyLab.prevStep}</span>
+                  </button>
+                  <span className="font-mono text-[11px] tabular-nums text-stone-600 dark:text-stone-300">
+                    {t.review.studyLab.mobileMoveLabel
+                      .replace('{current}', String(navCurrent))
+                      .replace('{total}', String(navTotal))}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={!canGoForward}
+                    onClick={goNextPly}
+                    className="h-7 px-2 rounded-md border border-line-strong bg-surface-subtle hover:bg-surface-inset text-[11px] font-semibold text-stone-800 dark:text-stone-100 inline-flex items-center gap-0.5 disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                  >
+                    <span>{t.review.studyLab.nextStep}</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               </div>
             )}

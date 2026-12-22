@@ -16,6 +16,7 @@ import {
   extractJsonStringField,
   looksLikeRawJson,
 } from './jsonRecovery';
+import { buildPedagogicalNotationRule } from './moveNotation';
 import { callAiProvider } from './transport';
 import type {
   AiCoachConfig,
@@ -78,10 +79,11 @@ export function buildAiCoachPrompt(payload: AiExplainPayload): {
       : move.bestMoveSan ?? move.bestMoveUci ?? '—';
   const factsText = (move.tacticalFacts ?? []).join(', ') || 'none';
 
+  const notationRule = buildPedagogicalNotationRule(locale);
   const system =
     locale === 'pt-BR'
-      ? `Você é um Coach de Xadrez ${tone === 'casual' ? 'descontraído e encorajador' : 'didático e claro'}. Nunca invente variantes ou altere a classificação já decidida pelo Stockfish. Use APENAS os dados fornecidos e responda em no máximo 2 frases diretas.`
-      : `You are a ${tone === 'casual' ? 'friendly, casual' : 'clear, didactic'} Chess Coach. Never invent variations or override Stockfish's classification. Use ONLY the provided engine data and reply in at most 2 concise sentences.`;
+      ? `Você é um Coach de Xadrez ${tone === 'casual' ? 'descontraído e encorajador' : 'didático e claro'}. Nunca invente variantes ou altere a classificação já decidida pelo Stockfish. Use APENAS os dados fornecidos e responda em no máximo 2 frases diretas.\n${notationRule}`
+      : `You are a ${tone === 'casual' ? 'friendly, casual' : 'clear, didactic'} Chess Coach. Never invent variations or override Stockfish's classification. Use ONLY the provided engine data and reply in at most 2 concise sentences.\n${notationRule}`;
 
   const lines = [
     `FEN_BEFORE: ${move.fenBefore}`,
@@ -169,6 +171,8 @@ export function buildHolisticGamePrompt(
     .filter((m) => m.isNotable)
     .map((m) => `${m.ply}:${m.label}`);
 
+  const notationRule = buildPedagogicalNotationRule(locale);
+
   const system =
     locale === 'pt-BR'
       ? `Você é um Mestre e Treinador de Xadrez ${toneDesc}.
@@ -178,7 +182,8 @@ REGRAS RÍGIDAS:
 2. Em "moveNotes", comente TODOS os lances listados em NOTABLE_PLIES_TO_COMMENT, explicando cada lance DENTRO do contexto da partida inteira (ex.: relação com erros anteriores, segurança do rei, desvio da abertura ou impacto no final).
 3. Em "references.techniques" e "references.historicalGames", priorize usar os itens fornecidos em CURATED_VERIFIED_REFERENCES preservando exatamente seus campos "id". Se quiser adicionar algum conceito ou partida histórica extra, OMITA o campo "id".
 4. Não invente anos, torneios ou placares incertos para partidas extras.
-5. Responda APENAS com JSON válido (sem texto antes/depois) seguindo exatamente o esquema abaixo:
+5. ${notationRule}
+6. Responda APENAS com JSON válido (sem texto antes/depois) seguindo exatamente o esquema abaixo:
 {
   "headline": "string curta de impacto",
   "characterTags": ["até 4 tags curtas"],
@@ -202,7 +207,8 @@ STRICT RULES:
 2. In "moveNotes", cover ALL plies listed in NOTABLE_PLIES_TO_COMMENT, framing each move inside the arc of the whole game (prior mistakes, king safety, opening deviation, or endgame impact).
 3. In "references.techniques" and "references.historicalGames", prioritize items from CURATED_VERIFIED_REFERENCES keeping their exact "id". For any extra suggestion NOT in the curated list, OMIT the "id" field.
 4. Never fabricate years, events, or results for unverified historical games.
-5. Reply ONLY with valid JSON matching this schema:
+5. ${notationRule}
+6. Reply ONLY with valid JSON matching this schema:
 {
   "headline": "short impactful headline",
   "characterTags": ["up to 4 short tags"],
@@ -561,10 +567,11 @@ export async function generateHolisticGameReview(
       const chunk = missingMoves.slice(i * batchSize, (i + 1) * batchSize);
       onProgress?.({ stage: 'batch', done: i, total: totalBatches });
 
+      const batchNotationRule = buildPedagogicalNotationRule(locale);
       const batchSystem =
         locale === 'pt-BR'
-          ? `Você é um Coach de Xadrez. Com base no resumo geral da partida, escreva uma nota curta e contextual (1 frase) para cada lance solicitado, conectando-o à fase e ao plano do jogo. Responda APENAS em JSON: { "moveNotes": [{ "ply": 1, "contextNote": "...", "connectionToGame": "..." }] }`
-          : `You are a Chess Coach. Using the game summary, write a short contextual note (1 sentence) for each requested move connecting it to the phase and game plan. Reply ONLY in JSON: { "moveNotes": [{ "ply": 1, "contextNote": "...", "connectionToGame": "..." }] }`;
+          ? `Você é um Coach de Xadrez. Com base no resumo geral da partida, escreva uma nota curta e contextual (1 frase) para cada lance solicitado, conectando-o à fase e ao plano do jogo. ${batchNotationRule} Responda APENAS em JSON: { "moveNotes": [{ "ply": 1, "contextNote": "...", "connectionToGame": "..." }] }`
+          : `You are a Chess Coach. Using the game summary, write a short contextual note (1 sentence) for each requested move connecting it to the phase and game plan. ${batchNotationRule} Reply ONLY in JSON: { "moveNotes": [{ "ply": 1, "contextNote": "...", "connectionToGame": "..." }] }`;
 
       const chunkLines = chunk
         .map(
@@ -646,10 +653,11 @@ export async function explainMoveInGameContext(
   const { digest, targetMove, reportSummary, locale, tone, question, candidateVerification } =
     params;
 
+  const notationRule = buildPedagogicalNotationRule(locale);
   const system =
     locale === 'pt-BR'
-      ? `Você é um Coach de Xadrez ${tone === 'casual' ? 'descontraído e claro' : 'didático e objetivo'}. Responda considerando TODO o contexto da partida (abertura, meio-jogo, final e pontos decisivos). Use apenas os dados do Stockfish fornecidos e nunca invente variantes. Responda em 2 a 4 frases diretas.`
-      : `You are a ${tone === 'casual' ? 'friendly, clear' : 'didactic, concise'} Chess Coach. Answer using the ENTIRE game context (opening, middlegame, endgame, and decisive moments). Rely only on the provided Stockfish data and never fabricate lines. Reply in 2 to 4 concise sentences.`;
+      ? `Você é um Coach de Xadrez ${tone === 'casual' ? 'descontraído e claro' : 'didático e objetivo'}. Responda considerando TODO o contexto da partida (abertura, meio-jogo, final e pontos decisivos). Use apenas os dados do Stockfish fornecidos e nunca invente variantes. Responda em 2 a 4 frases diretas.\n${notationRule}`
+      : `You are a ${tone === 'casual' ? 'friendly, clear' : 'didactic, concise'} Chess Coach. Answer using the ENTIRE game context (opening, middlegame, endgame, and decisive moments). Rely only on the provided Stockfish data and never fabricate lines. Reply in 2 to 4 concise sentences.\n${notationRule}`;
 
   const lines: string[] = [
     formatHolisticDigestForPrompt(digest, locale, { includeAllMoves: true, maxMovesChars: 9000 }),

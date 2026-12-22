@@ -8,6 +8,7 @@ import { BookOpen, GraduationCap, History, ShieldCheck } from 'lucide-react';
 import { useI18n } from '../../i18n/I18nContext';
 import type { HolisticAiReport } from '../../services/aiCoach';
 import type { StudyLabLaunchRequest } from '../StudyBoardModal';
+import { AiFormattedText } from './AiFormattedText';
 
 interface AiReferencesTabProps {
   digest: HolisticGameDigest;
@@ -47,15 +48,16 @@ export function AiReferencesTab({
                   ? matchedRefs.openingPlan?.familyNamePt
                   : matchedRefs.openingPlan?.familyNameEn}
             </span>
-            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold uppercase">
-              <ShieldCheck className="w-2.5 h-2.5" />
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-line-subtle bg-surface-card text-stone-600 dark:text-stone-300 text-[10px] font-medium">
+              <ShieldCheck className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
               {t.review.aiReport.curatedBadge}
             </span>
           </div>
           {report.references.openingNote && (
-            <p className="text-[11px] text-stone-700 dark:text-stone-200 leading-relaxed">
-              {report.references.openingNote}
-            </p>
+            <AiFormattedText
+              text={report.references.openingNote}
+              className="text-[11px] text-stone-700 dark:text-stone-200 leading-relaxed"
+            />
           )}
           {matchedRefs.openingPlan && (
             <div className="space-y-0.5 text-[10px] text-stone-600 dark:text-stone-400">
@@ -112,16 +114,19 @@ export function AiReferencesTab({
             >
               <div className="flex flex-wrap items-center justify-between gap-1">
                 <span className="font-bold text-[11px]">{tech.name}</span>
-                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
-                  {tech.source === 'curated' && <ShieldCheck className="w-2.5 h-2.5" />}
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-line-subtle bg-surface-card text-stone-600 dark:text-stone-300 text-[10px] font-medium">
+                  {tech.source === 'curated' && (
+                    <ShieldCheck className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                  )}
                   {tech.source === 'curated'
                     ? t.review.aiReport.curatedBadge
                     : t.review.aiReport.aiSuggestionBadge}
                 </span>
               </div>
-              <p className="text-[11px] text-stone-600 dark:text-stone-300 leading-snug">
-                {tech.explanation}
-              </p>
+              <AiFormattedText
+                text={tech.explanation}
+                className="text-[11px] text-stone-600 dark:text-stone-300 leading-snug"
+              />
               {tech.relatedPlies.length > 0 && (
                 <div className="flex flex-wrap gap-1 pt-0.5">
                   {tech.relatedPlies.map((ply) => (
@@ -154,8 +159,10 @@ export function AiReferencesTab({
             >
               <div className="flex flex-wrap items-center justify-between gap-1">
                 <span className="font-bold text-[11px]">{game.title}</span>
-                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
-                  {game.source === 'curated' && <ShieldCheck className="w-2.5 h-2.5" />}
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-line-subtle bg-surface-card text-stone-600 dark:text-stone-300 text-[10px] font-medium">
+                  {game.source === 'curated' && (
+                    <ShieldCheck className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                  )}
                   {game.source === 'curated'
                     ? t.review.aiReport.curatedBadge
                     : t.review.aiReport.aiSuggestionBadge}
@@ -166,11 +173,12 @@ export function AiReferencesTab({
                   {game.meta}
                 </p>
               )}
-              <p className="text-[11px] text-stone-700 dark:text-stone-300 leading-snug">
-                {game.connection}
-              </p>
+              <AiFormattedText
+                text={game.connection}
+                className="text-[11px] text-stone-700 dark:text-stone-300 leading-snug"
+              />
               {game.takeaway && (
-                <p className="text-[10px] italic text-emerald-700 dark:text-emerald-400">
+                <p className="text-[10px] italic text-stone-600 dark:text-stone-400">
                   {t.review.aiReport.sections.takeaway}: {game.takeaway}
                 </p>
               )}

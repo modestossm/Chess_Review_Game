@@ -18,6 +18,11 @@ export {
   parseHolisticAiReport,
 } from './ai/holisticReview';
 export {
+  buildPedagogicalNotationRule,
+  describeSanMove,
+  extractMovePrefix,
+} from './ai/moveNotation';
+export {
   completeOpenAiOAuthCallback,
   completeOpenRouterPkceCallback,
   hasPendingOpenAiOAuthPkce,

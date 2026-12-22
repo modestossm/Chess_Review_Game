@@ -2,6 +2,7 @@ import type { HolisticGameDigest } from '@chess/review-core';
 import { Bot, Sparkles } from 'lucide-react';
 import { useI18n } from '../../i18n/I18nContext';
 import type { HolisticAiReport, HolisticCoverageMode } from '../../services/aiCoach';
+import { AiFormattedText } from './AiFormattedText';
 
 interface AiPreGenerateStateProps {
   digest: HolisticGameDigest;
@@ -153,7 +154,7 @@ export function AiSummaryTab({ digest, report, reportMeta }: AiSummaryTabProps) 
       <div className="flex flex-wrap items-center justify-between gap-1.5">
         <span
           data-testid="ai-generated-badge"
-          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold uppercase tracking-wider"
+          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-line-subtle bg-surface-subtle text-stone-700 dark:text-stone-300 text-[10px] font-semibold"
         >
           {t.review.aiReport.aiBadge}
         </span>
@@ -165,7 +166,7 @@ export function AiSummaryTab({ digest, report, reportMeta }: AiSummaryTabProps) 
         )}
       </div>
 
-      <h3 data-testid="ai-report-headline" className="text-sm font-extrabold leading-snug">
+      <h3 data-testid="ai-report-headline" className="text-sm font-bold leading-snug text-stone-900 dark:text-stone-100">
         {report.headline}
       </h3>
 
@@ -174,7 +175,7 @@ export function AiSummaryTab({ digest, report, reportMeta }: AiSummaryTabProps) 
           {report.characterTags.map((tag) => (
             <span
               key={tag}
-              className="px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold"
+              className="px-2 py-0.5 rounded-full bg-surface-subtle border border-line-subtle text-stone-700 dark:text-stone-300 text-[10px] font-medium"
             >
               {tag}
             </span>
@@ -182,9 +183,10 @@ export function AiSummaryTab({ digest, report, reportMeta }: AiSummaryTabProps) 
         </div>
       )}
 
-      <p className="text-xs text-stone-700 dark:text-stone-200 leading-relaxed">
-        {report.executiveSummary}
-      </p>
+      <AiFormattedText
+        text={report.executiveSummary}
+        className="text-xs text-stone-700 dark:text-stone-200 leading-relaxed"
+      />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
         {[

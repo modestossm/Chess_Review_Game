@@ -11,6 +11,7 @@ import {
   extractJsonStringField,
   looksLikeRawJson,
 } from './jsonRecovery';
+import { buildPedagogicalNotationRule } from './moveNotation';
 import { callAiProvider } from './transport';
 import type {
   AiCoachConfig,
@@ -39,16 +40,19 @@ export function buildStudyLessonPrompt(params: GenerateStudyLessonParams): {
   const perspLabel =
     perspective === 'w' ? 'White' : perspective === 'b' ? 'Black' : 'both White and Black';
 
+  const notationRule = buildPedagogicalNotationRule(locale);
+
   const system =
     locale === 'pt-BR'
       ? `Você é um Mestre e Professor de Xadrez ${tone === 'casual' ? 'didático e descontraído' : 'claro e estruturado'}.
 Crie uma LIÇÃO INTERATIVA DE ESTUDO em JSON válido para ser reproduzida em um tabuleiro real de xadrez.
 REGRAS CRÍTICAS:
-1. TODOS os lances em "san" e "continuationSan" devem estar em notação SAN INGLESA padrão (K, Q, R, B, N, O-O, O-O-O), 100% LEGAIS a partir de "startingFen", sem número de lance.
-2. Toda a prosa ("title", "overview", "comment", "whiteIdea", "blackIdea", "threat", "whitePlans", "blackPlans", "commonMistakes", "suggestedQuestions") deve estar em português do Brasil.
-3. Em "mainLine", gere de ${minMainMoves} a ${maxMainMoves} meios-lances (plies) coerentes e reais, incluindo alternativas importantes ("alternatives") quando houver escolhas relevantes para Brancas ou Pretas.
-4. Destaque planos e possibilidades para AMBOS os lados com foco especial em ${perspLabel}.
-5. Responda APENAS com JSON válido seguindo o esquema:
+1. TODOS os lances em "san", "continuationSan" e "betterSan" devem estar em notação SAN INGLESA padrão (K, Q, R, B, N, O-O, O-O-O), 100% LEGAIS a partir de "startingFen", sem número de lance.
+2. Toda a prosa ("title", "overview", "comment", "whiteIdea", "blackIdea", "threat", "whitePlans", "blackPlans", "commonMistakes[].whyBad", "suggestedQuestions") deve estar em português do Brasil.
+3. ${notationRule}
+4. Em "mainLine", gere de ${minMainMoves} a ${maxMainMoves} meios-lances (plies) coerentes e reais, incluindo alternativas importantes ("alternatives") quando houver escolhas relevantes para Brancas ou Pretas.
+5. Destaque planos e possibilidades para AMBOS os lados com foco especial em ${perspLabel}.
+6. Responda APENAS com JSON válido seguindo o esquema:
 {
   "title": "título curto",
   "overview": "2 a 3 frases sobre a ideia do tema/abertura",
@@ -73,11 +77,12 @@ REGRAS CRÍTICAS:
       : `You are a ${tone === 'casual' ? 'friendly, didactic' : 'clear, structured'} Chess Master and Coach.
 Create an INTERACTIVE STUDY LESSON in valid JSON to be replayed on a live chess board.
 CRITICAL RULES:
-1. ALL moves in "san" and "continuationSan" must be strictly legal standard English SAN (K, Q, R, B, N, O-O, O-O-O) starting from "startingFen", with no move numbers.
+1. ALL moves in "san", "continuationSan", and "betterSan" must be strictly legal standard English SAN (K, Q, R, B, N, O-O, O-O-O) starting from "startingFen", with no move numbers.
 2. Write all explanations in English.
-3. Include ${minMainMoves} to ${maxMainMoves} plies in "mainLine", plus relevant "alternatives" showing key responses for both sides.
-4. Cover plans and options for BOTH sides with extra focus on ${perspLabel}.
-5. Reply ONLY with valid JSON matching:
+3. ${notationRule}
+4. Include ${minMainMoves} to ${maxMainMoves} plies in "mainLine", plus relevant "alternatives" showing key responses for both sides.
+5. Cover plans and options for BOTH sides with extra focus on ${perspLabel}.
+6. Reply ONLY with valid JSON matching:
 {
   "title": "short title",
   "overview": "2-3 sentences summarizing the concept/opening",
@@ -223,10 +228,11 @@ export async function askStudyPositionWithAi(
   signal?: AbortSignal,
 ): Promise<AiExplanationResult> {
   const { topic, fen, playedMovesSan, perspective, question, engineLines, locale, tone } = params;
+  const notationRule = buildPedagogicalNotationRule(locale);
   const system =
     locale === 'pt-BR'
-      ? `Você é um Coach de Xadrez ${tone === 'casual' ? 'didático e descontraído' : 'objetivo e claro'}. Responda à dúvida do aluno com base EXATAMENTE no FEN atual e nas linhas do Stockfish fornecidas. Explique possibilidades concretas para Brancas e Pretas em 2 a 4 frases.`
-      : `You are a ${tone === 'casual' ? 'friendly, didactic' : 'clear, focused'} Chess Coach. Answer the student's question based EXACTLY on the current FEN and provided Stockfish lines. Explain concrete options for White and Black in 2 to 4 sentences.`;
+      ? `Você é um Coach de Xadrez ${tone === 'casual' ? 'didático e descontraído' : 'objetivo e claro'}. Responda à dúvida do aluno com base EXATAMENTE no FEN atual e nas linhas do Stockfish fornecidas. Explique possibilidades concretas para Brancas e Pretas em 2 a 4 frases.\n${notationRule}`
+      : `You are a ${tone === 'casual' ? 'friendly, didactic' : 'clear, focused'} Chess Coach. Answer the student's question based EXACTLY on the current FEN and provided Stockfish lines. Explain concrete options for White and Black in 2 to 4 sentences.\n${notationRule}`;
 
   const lines: string[] = [
     `STUDY_TOPIC: ${topic}`,

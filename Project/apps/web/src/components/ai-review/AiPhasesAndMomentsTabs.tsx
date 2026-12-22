@@ -9,6 +9,7 @@ import { Target, Zap } from 'lucide-react';
 import { useI18n } from '../../i18n/I18nContext';
 import type { HolisticAiReport } from '../../services/aiCoach';
 import { MoveCategoryBadge } from '../ReviewStatsCard';
+import { AiFormattedText } from './AiFormattedText';
 
 const DECISIVE_STYLE: Record<DecisiveMomentType, string> = {
   opening_deviation: 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300',
@@ -99,11 +100,12 @@ export function AiPhasesTab({
                     {aiPhase.verdict}
                   </p>
                 )}
-                <p className="text-[11px] text-stone-700 dark:text-stone-300 leading-relaxed">
-                  {aiPhase.narrative}
-                </p>
+                <AiFormattedText
+                  text={aiPhase.narrative}
+                  className="text-[11px] text-stone-700 dark:text-stone-300 leading-relaxed"
+                />
                 {aiPhase.keyLesson && (
-                  <p className="text-[10px] italic text-emerald-700 dark:text-emerald-300">
+                  <p className="text-[10.5px] italic text-stone-600 dark:text-stone-400">
                     {t.review.aiReport.sections.keyLesson}: {aiPhase.keyLesson}
                   </p>
                 )}
@@ -178,14 +180,18 @@ export function AiMomentsTab({
                   {dm.title}
                 </p>
               )}
-              <p className="text-[11px] text-stone-600 dark:text-stone-300 leading-relaxed">
-                {dm.impact}
-              </p>
+              <AiFormattedText
+                text={dm.impact}
+                className="text-[11px] text-stone-600 dark:text-stone-300 leading-relaxed"
+              />
               {(dm.betterIdea || moveInfo?.bestMoveSan) && (
-                <p className="text-[10px] text-emerald-700 dark:text-emerald-400">
-                  <strong>{t.review.aiReport.sections.betterIdea}:</strong>{' '}
-                  {dm.betterIdea ?? moveInfo?.bestMoveSan}
-                </p>
+                <div className="text-[10.5px] text-emerald-700 dark:text-emerald-400">
+                  <strong className="mr-1">{t.review.aiReport.sections.betterIdea}:</strong>
+                  <AiFormattedText
+                    text={dm.betterIdea ?? moveInfo?.bestMoveSan ?? ''}
+                    className="inline"
+                  />
+                </div>
               )}
             </button>
           );

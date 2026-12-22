@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { MessageSquare, Send } from 'lucide-react';
 import { useI18n } from '../../i18n/I18nContext';
 import type { HolisticFollowUpItem } from '../../services/aiCoach';
+import { AiFormattedText } from './AiFormattedText';
 
 interface AiQuestionBarProps {
   followUps: HolisticFollowUpItem[];
@@ -64,37 +65,45 @@ export function AiQuestionBar({
             <div
               key={item.id}
               data-testid="ai-followup-item"
-              className="rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900/70 p-2 space-y-1 text-xs"
+              className="flex flex-col gap-1.5 text-xs"
             >
-              <div className="flex items-center justify-between gap-2 border-b border-stone-200/80 dark:border-stone-800 pb-1">
-                <p className="font-semibold text-[11px] leading-snug">{item.question}</p>
-                {item.ply && item.moveLabel && (
-                  <button
-                    type="button"
-                    onClick={() => onJumpToPly(item.ply!)}
-                    className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-stone-200 dark:bg-stone-800 shrink-0 cursor-pointer"
-                  >
-                    {item.moveLabel}
-                  </button>
-                )}
+              <div className="self-end max-w-[92%] rounded-xl rounded-br-xs border border-line-strong bg-surface-inset px-2.5 py-1.5 text-[11px] font-medium text-stone-900 dark:text-stone-100 leading-snug">
+                {item.question}
               </div>
-              {item.verifiedCandidate && (
-                <p className="text-[10px] text-emerald-700 dark:text-emerald-300 font-medium">
-                  {t.review.stockfishVerifiedLabel}:{' '}
-                  <strong className="font-mono">{item.verifiedCandidate.san}</strong> (
-                  {item.verifiedCandidate.evalText}) ·{' '}
-                  <span className="font-mono text-stone-500 dark:text-stone-400">
-                    {item.verifiedCandidate.lineSan.join(' ')}
+              <div className="rounded-xl rounded-tl-xs border border-line-subtle bg-surface-card p-2.5 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-semibold text-stone-500 dark:text-stone-400">
+                    {t.review.studyLab.coachLabel}
                   </span>
-                </p>
-              )}
-              <p className="text-[11px] text-stone-800 dark:text-stone-100 leading-relaxed">
-                {item.aiText}
-              </p>
+                  {item.ply && item.moveLabel && (
+                    <button
+                      type="button"
+                      onClick={() => onJumpToPly(item.ply!)}
+                      className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-surface-inset border border-line-subtle text-stone-600 dark:text-stone-300 shrink-0 cursor-pointer hover:border-line-strong"
+                    >
+                      {item.moveLabel}
+                    </button>
+                  )}
+                </div>
+                {item.verifiedCandidate && (
+                  <p className="text-[10px] text-emerald-700 dark:text-emerald-400 font-medium">
+                    {t.review.stockfishVerifiedLabel}:{' '}
+                    <strong className="font-mono">{item.verifiedCandidate.san}</strong> (
+                    {item.verifiedCandidate.evalText}) ·{' '}
+                    <span className="font-mono text-stone-500 dark:text-stone-400">
+                      {item.verifiedCandidate.lineSan.join(' ')}
+                    </span>
+                  </p>
+                )}
+                <AiFormattedText
+                  text={item.aiText}
+                  className="text-[11px] text-stone-800 dark:text-stone-100 leading-relaxed"
+                />
+              </div>
             </div>
           ))}
           {questionBusy && (
-            <p className="text-[11px] font-medium text-emerald-600 dark:text-emerald-300">
+            <p className="text-[11px] font-medium text-stone-600 dark:text-stone-300 animate-pulse">
               {t.review.aiReport.qaAsking}
             </p>
           )}

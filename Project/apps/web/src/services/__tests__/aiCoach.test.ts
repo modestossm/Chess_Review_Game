@@ -11,9 +11,11 @@ import {
   buildHolisticGamePrompt,
   buildStudyLessonPrompt,
   completeOpenAiOAuthCallback,
+  describeSanMove,
   explainMoveInGameContext,
   explainMoveWithAi,
   extractCandidateMoveFromQuestion,
+  extractMovePrefix,
   fetchProviderModels,
   generateHolisticGameReview,
   generateStudyLessonWithAi,
@@ -650,5 +652,37 @@ Linha 2",
         cfg,
       ),
     ).rejects.toThrow(/JSON/i);
+  });
+
+  it('describes SAN moves pedagogically in pt-BR and en and includes notation rules in prompts', () => {
+    expect(describeSanMove('4...Qb4+', 'pt-BR')).toBe('Dama para b4 (xeque)');
+    expect(describeSanMove('...Nxc3', 'pt-BR')).toBe('Cavalo captura em c3');
+    expect(describeSanMove('O-O', 'pt-BR')).toBe('Roque curto');
+    expect(describeSanMove('O-O-O+', 'pt-BR')).toBe('Roque grande (xeque)');
+    expect(describeSanMove('e8=Q#', 'pt-BR')).toBe('Peão para e8 promovendo a Dama (xeque-mate)');
+    expect(describeSanMove('5. Bd2', 'en')).toBe('Bishop to d2');
+    expect(describeSanMove('Nxc3', 'en')).toBe('Knight takes on c3');
+    expect(extractMovePrefix('4...Qb4+')).toBe('4...');
+    expect(extractMovePrefix('5. Qd2')).toBe('5.');
+    expect(extractMovePrefix('Nf3')).toBe('');
+
+    const studyPromptPt = buildStudyLessonPrompt({
+      topic: 'Garfos',
+      perspective: 'w',
+      length: 'essential',
+      locale: 'pt-BR',
+      tone: 'didactic',
+    });
+    expect(studyPromptPt.system).toContain('NOTAÇÃO DIDÁTICA');
+    expect(studyPromptPt.system).toContain('entre parênteses');
+
+    const studyPromptEn = buildStudyLessonPrompt({
+      topic: 'Forks',
+      perspective: 'w',
+      length: 'essential',
+      locale: 'en',
+      tone: 'didactic',
+    });
+    expect(studyPromptEn.system).toContain('PEDAGOGICAL NOTATION IN PROSE');
   });
 });

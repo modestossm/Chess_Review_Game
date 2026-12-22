@@ -324,12 +324,19 @@ export function StudyBoardModal({
         },
         aiConfig,
       );
+      const posMoveLabel =
+        freeHistory.length > 0
+          ? freeHistory[freeHistory.length - 1]!.san
+          : currentStep
+            ? `${currentStep.moveNumber}${currentStep.color === 'w' ? '.' : '...'} ${currentStep.san}`
+            : undefined;
       setQaList((prev) => [
         ...prev,
         {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           question: q,
           fen: displayedFen,
+          moveLabel: posMoveLabel,
           answer: res.text,
           model: res.model,
         },
@@ -683,6 +690,22 @@ export function StudyBoardModal({
                   setAutoPlaying(false);
                   setFreeHistory([]);
                   setStepIndex(idx);
+                }}
+                onPrevStep={() => {
+                  setAutoPlaying(false);
+                  if (freeHistory.length > 0) {
+                    setFreeHistory((h) => h.slice(0, -1));
+                  } else {
+                    setStepIndex((i) => Math.max(0, i - 1));
+                  }
+                }}
+                onNextStep={() => {
+                  setAutoPlaying(false);
+                  setStepIndex((i) => {
+                    const next = Math.min(activeSteps.length, i + 1);
+                    if (next > i) soundService.playMove();
+                    return next;
+                  });
                 }}
               />
             )}
