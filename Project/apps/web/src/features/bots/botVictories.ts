@@ -3,12 +3,52 @@ import { readJsonStorage, writeJsonStorage } from '../../services/clientStorage'
 import { listGames, type StoredGame } from '../../services/storage';
 import { BOT_CATALOG } from './botCatalog';
 
+export const DEFAULT_BOT_ID = 'bot-800';
 const BOT_VICTORIES_STORAGE_KEY = 'chess-review-bot-victories-v1';
+const SELECTED_BOT_STORAGE_KEY = 'chess-review-selected-bot-v1';
 
 export type BotVictoriesMap = Record<number, number>;
 
 const listeners = new Set<() => void>();
 let memoryVictories: BotVictoriesMap = {};
+let memorySelectedBotId: string | null = null;
+
+function isValidCatalogBotId(id: unknown): id is string {
+  return typeof id === 'string' && BOT_CATALOG.some((spec) => spec.id === id);
+}
+
+export function getNextCatalogBotId(botId: string): string {
+  const index = BOT_CATALOG.findIndex((spec) => spec.id === botId);
+  if (index === -1) return DEFAULT_BOT_ID;
+  return BOT_CATALOG[Math.min(index + 1, BOT_CATALOG.length - 1)]!.id;
+}
+
+export function readSelectedBotId(): string {
+  const fromStorage = readJsonStorage<unknown>(SELECTED_BOT_STORAGE_KEY);
+  if (isValidCatalogBotId(fromStorage)) {
+    memorySelectedBotId = fromStorage;
+    return fromStorage;
+  }
+  if (isValidCatalogBotId(memorySelectedBotId)) {
+    return memorySelectedBotId;
+  }
+  return DEFAULT_BOT_ID;
+}
+
+export function writeSelectedBotId(botId: string): string {
+  const normalized = isValidCatalogBotId(botId) ? botId : DEFAULT_BOT_ID;
+  memorySelectedBotId = normalized;
+  writeJsonStorage(SELECTED_BOT_STORAGE_KEY, normalized);
+  return normalized;
+}
+
+export function advanceSelectedBotAfterVictory(defeatedBotId: string): string {
+  return writeSelectedBotId(getNextCatalogBotId(defeatedBotId));
+}
+
+export function resetMemorySelectedBotId(): void {
+  memorySelectedBotId = null;
+}
 
 function notify(): void {
   for (const listener of listeners) {

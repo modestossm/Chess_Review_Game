@@ -35,7 +35,12 @@ import { Button, Card, Modal } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
 import { usePieceStyle } from '../contexts/PieceStyleContext';
 import { usePlayerProfile } from '../contexts/PlayerAvatarContext';
-import { recordBotVictory } from '../features/bots/botVictories';
+import {
+  advanceSelectedBotAfterVictory,
+  readSelectedBotId,
+  recordBotVictory,
+  writeSelectedBotId,
+} from '../features/bots/botVictories';
 import { GameOverModal } from '../features/play/GameOverModal';
 import { PlaySetupCard, type ColorChoice, type PlayMode } from '../features/play/PlaySetupCard';
 import { useClipboardFeedback } from '../hooks/useClipboardFeedback';
@@ -85,7 +90,7 @@ export function PlayView({
   userRef.current = user;
 
   const [mode, setMode] = useState<PlayMode>('bot');
-  const [selectedBotId, setSelectedBotId] = useState('bot-800');
+  const [selectedBotId, setSelectedBotId] = useState<string>(() => readSelectedBotId());
   const [colorChoice, setColorChoice] = useState<ColorChoice>('w');
   const [humanColor, setHumanColor] = useState<Color>('w');
   const [autoFlip, setAutoFlip] = useState(false);
@@ -161,6 +166,10 @@ export function PlayView({
     setSoundEnabled(next);
   };
 
+  const handleSelectBotId = useCallback((botId: string) => {
+    setSelectedBotId(writeSelectedBotId(botId));
+  }, []);
+
   const startNewGame = useCallback(
     (customFen?: string) => {
       botAbortRef.current?.abort();
@@ -175,6 +184,7 @@ export function PlayView({
       gameIdRef.current = createLocalGameId();
       persistedRef.current = false;
       persistPromiseRef.current = null;
+      setSelectedBotId(readSelectedBotId());
       setHumanColor(nextColor);
       setManualFlip(mode === 'bot' && nextColor === 'b');
       setStartingFen(customFen ?? INITIAL_FEN);
@@ -203,6 +213,7 @@ export function PlayView({
     hintAbortRef.current = null;
     statsAbortRef.current?.abort();
     statsAbortRef.current = null;
+    setSelectedBotId(readSelectedBotId());
     setBotThinking(false);
     setPremove(null);
     setHintArrow(null);
@@ -243,6 +254,7 @@ export function PlayView({
       persistedRef.current = true;
       if (mode === 'bot' && gameOverState.winner && gameOverState.winner === humanColor) {
         recordBotVictory(activeProfile.elo);
+        advanceSelectedBotAfterVictory(activeProfile.id);
       }
       const botsMap = t.play.botSelector.bots as Record<string, { name: string; tagline: string }>;
       const botDisplayName = `${botsMap[activeProfile.id]?.name ?? 'Bot'} (${activeProfile.elo} Elo)`;
@@ -660,7 +672,7 @@ export function PlayView({
         mode={mode}
         onModeChange={setMode}
         selectedBotId={selectedBotId}
-        onSelectBotId={setSelectedBotId}
+        onSelectBotId={handleSelectBotId}
         activeProfile={activeProfile}
         colorChoice={colorChoice}
         onColorChoiceChange={setColorChoice}

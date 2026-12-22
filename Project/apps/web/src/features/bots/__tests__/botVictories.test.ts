@@ -1,12 +1,18 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { StoredGame } from '../../../services/storage';
 import {
+  DEFAULT_BOT_ID,
+  advanceSelectedBotAfterVictory,
   countBotVictoriesFromGames,
   countDefeatedCatalogBots,
+  getNextCatalogBotId,
   mergeBotVictories,
+  readSelectedBotId,
   readStoredBotVictories,
   recordBotVictory,
   resetMemoryBotVictories,
+  resetMemorySelectedBotId,
+  writeSelectedBotId,
 } from '../botVictories';
 
 function makeBotGame(
@@ -40,6 +46,7 @@ function makeBotGame(
 describe('botVictories', () => {
   beforeEach(() => {
     resetMemoryBotVictories();
+    resetMemorySelectedBotId();
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.clear();
     }
@@ -74,5 +81,30 @@ describe('botVictories', () => {
     if (typeof window !== 'undefined' && window.localStorage) {
       expect(readStoredBotVictories()[2800]).toBe(2);
     }
+  });
+
+  it('defaults to bot-800 and persists user selection across reads', () => {
+    expect(readSelectedBotId()).toBe(DEFAULT_BOT_ID);
+    expect(DEFAULT_BOT_ID).toBe('bot-800');
+
+    writeSelectedBotId('bot-100');
+    expect(readSelectedBotId()).toBe('bot-100');
+
+    writeSelectedBotId('invalid-id');
+    expect(readSelectedBotId()).toBe('bot-800');
+  });
+
+  it('advances to the next bot on victory, caps at bot-2800, and keeps re-selected bot', () => {
+    expect(getNextCatalogBotId('bot-100')).toBe('bot-200');
+    expect(getNextCatalogBotId('bot-2400')).toBe('bot-2800');
+    expect(getNextCatalogBotId('bot-2800')).toBe('bot-2800');
+
+    writeSelectedBotId('bot-100');
+    expect(advanceSelectedBotAfterVictory('bot-100')).toBe('bot-200');
+    expect(readSelectedBotId()).toBe('bot-200');
+
+    // Re-selecting a previously defeated bot keeps it as the default
+    writeSelectedBotId('bot-100');
+    expect(readSelectedBotId()).toBe('bot-100');
   });
 });
