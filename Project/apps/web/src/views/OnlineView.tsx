@@ -633,8 +633,8 @@ export function OnlineView({
     : '';
 
   return (
-    <div className="h-full min-h-0 flex flex-col lg:grid lg:grid-cols-[minmax(0,min(880px,calc(100dvh-180px)))_minmax(320px,380px)] lg:grid-rows-[minmax(0,auto)] lg:content-center gap-1.5 [@media(min-height:720px)]:gap-2 lg:gap-4 items-center lg:items-stretch justify-start lg:justify-center overflow-hidden">
-      <div className="w-full max-w-[min(100vw,calc(100dvh-254px))] [@media(min-height:720px)]:max-w-[calc(100dvh-230px)] lg:max-w-none flex flex-col gap-1 [@media(min-height:720px)]:gap-1.5 shrink-0">
+    <div className="h-full min-h-0 flex flex-col lg:grid lg:grid-cols-[minmax(0,min(920px,calc(100dvh-180px)))_minmax(320px,380px)] lg:grid-rows-[minmax(0,auto)] lg:content-center gap-1.5 [@media(min-height:720px)]:gap-2 lg:gap-4 items-center lg:items-stretch justify-start lg:justify-center overflow-hidden">
+      <div className="w-full max-w-[min(100vw,calc(100dvh-254px))] max-lg:[@media(min-height:720px)]:max-w-[calc(100dvh-230px)] lg:max-w-none flex flex-col gap-1 [@media(min-height:720px)]:gap-1.5 shrink-0">
         <div className="px-2 sm:px-0 flex items-center justify-between gap-1.5 sm:gap-2">
           <div className="flex-1 min-w-0">
             <PlayerBar

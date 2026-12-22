@@ -977,7 +977,7 @@ export function ReviewView({
       {!hideBoardOnMobile && (
         <div
           data-testid="review-board-column"
-          className="w-full max-w-[min(100vw,420px)] [@media(min-height:741px)]:max-w-[calc(100dvh-250px)] sm:[@media(min-height:741px)]:max-w-[min(80vw,calc(100dvh-260px))] lg:max-w-none flex flex-col justify-start gap-1 lg:gap-1.5 shrink-0"
+          className="w-full max-w-[min(100vw,420px)] max-lg:[@media(min-height:741px)]:max-w-[calc(100dvh-250px)] max-lg:sm:[@media(min-height:741px)]:max-w-[min(80vw,calc(100dvh-260px))] lg:max-w-none flex flex-col justify-start gap-1 lg:gap-1.5 shrink-0"
         >
           <div className="w-full flex items-stretch gap-1 sm:gap-2">
             <EvalBar

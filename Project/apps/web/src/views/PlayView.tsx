@@ -678,10 +678,10 @@ export function PlayView({
   }
 
   return (
-    <div className="h-full min-h-0 flex flex-col md:grid md:grid-cols-[minmax(0,min(760px,calc(100dvh-176px)))_minmax(260px,360px)] lg:grid-cols-[minmax(0,min(880px,calc(100dvh-176px)))_minmax(300px,400px)] md:grid-rows-[minmax(0,auto)] md:content-center gap-1.5 [@media(min-height:720px)]:gap-2 md:gap-4 items-center md:items-stretch justify-center overflow-hidden">
+    <div className="h-full min-h-0 flex flex-col md:grid md:grid-cols-[minmax(0,min(760px,calc(100dvh-176px)))_minmax(260px,360px)] lg:grid-cols-[minmax(0,min(920px,calc(100dvh-176px)))_minmax(300px,400px)] md:grid-rows-[minmax(0,auto)] md:content-center gap-1.5 [@media(min-height:720px)]:gap-2 md:gap-4 items-center md:items-stretch justify-center overflow-hidden">
       <div
         data-testid="play-board-column"
-        className="w-full max-w-[min(100vw,calc(100dvh-262px))] [@media(min-height:720px)]:max-w-[calc(100dvh-240px)] md:max-w-none flex flex-col justify-start gap-1 [@media(min-height:720px)]:gap-1.5 shrink-0 relative"
+        className="w-full max-w-[min(100vw,calc(100dvh-262px))] max-md:[@media(min-height:720px)]:max-w-[calc(100dvh-240px)] md:max-w-none flex flex-col justify-start gap-1 [@media(min-height:720px)]:gap-1.5 shrink-0 relative"
       >
         <div className="px-2 sm:px-0">
           <PlayerBar
