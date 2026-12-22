@@ -739,15 +739,23 @@ export function ReviewView({
                           </span>
                         )}
                     </div>
-                    <span
-                      className={`shrink-0 px-1.5 py-0.5 rounded-md font-mono text-[11px] font-bold leading-tight border ${
-                        activeEvalWhiteFavored
-                          ? 'bg-[#f2efe8] text-[#1c1917] border-stone-300'
-                          : 'bg-[#2b2926] text-[#f5f2eb] border-stone-600'
-                      }`}
-                    >
-                      {formatScore(activeEvalScore)}
-                    </span>
+                    <div className="shrink-0 flex items-center gap-1">
+                      <span
+                        data-testid="mobile-move-counter"
+                        className="shrink-0 px-1.5 py-0.5 rounded-md font-mono text-[10.5px] font-semibold leading-tight tabular-nums border border-line-strong bg-surface-inset text-stone-700 dark:text-stone-200"
+                      >
+                        {navCurrent}/{navTotal}
+                      </span>
+                      <span
+                        className={`shrink-0 px-1.5 py-0.5 rounded-md font-mono text-[11px] font-bold leading-tight border ${
+                          activeEvalWhiteFavored
+                            ? 'bg-[#f2efe8] text-[#1c1917] border-stone-300'
+                            : 'bg-[#2b2926] text-[#f5f2eb] border-stone-600'
+                        }`}
+                      >
+                        {formatScore(activeEvalScore)}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="flex-1 min-h-0 overflow-y-auto pr-0.5">

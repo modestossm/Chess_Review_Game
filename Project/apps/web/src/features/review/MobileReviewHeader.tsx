@@ -1,4 +1,4 @@
-import { ArrowLeft, Search, Settings } from 'lucide-react';
+import { ArrowLeft, BarChart3, Settings } from 'lucide-react';
 import { CATEGORY_VISUALS } from '../../components/categoryVisuals';
 import type { ReviewCategoryFilter } from '../../components/ReviewStatsCard';
 import { useI18n } from '../../i18n/I18nContext';
@@ -52,7 +52,7 @@ export function MobileReviewHeader({
           title={t.review.inspectTitle}
           className="relative w-9 h-9 rounded-lg flex items-center justify-center text-stone-700 dark:text-stone-200 hover:bg-surface-inset active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
         >
-          <Search className="w-[19px] h-[19px]" />
+          <BarChart3 className="w-[19px] h-[19px]" />
           {categoryFilter && (
             <span
               data-testid="mobile-filter-indicator"

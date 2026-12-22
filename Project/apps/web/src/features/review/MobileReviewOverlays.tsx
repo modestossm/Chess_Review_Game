@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import type { BasicGameReview } from '@chess/review-core';
 import {
+  BarChart3,
   Bot,
   Download,
   Moon,
   RefreshCw,
-  Search,
   Settings,
   Share2,
   Sparkles,
@@ -57,7 +57,7 @@ export function MobileReviewInspectModal({
       closeLabel={t.review.closeMovesModal}
       title={
         <span className="inline-flex items-center gap-1.5">
-          <Search className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+          <BarChart3 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
           {t.review.inspectTitle}
         </span>
       }
