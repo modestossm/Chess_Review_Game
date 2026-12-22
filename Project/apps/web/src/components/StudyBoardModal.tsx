@@ -30,6 +30,7 @@ import {
   StudyAskTab,
   StudyLessonTab,
   StudyPlansTab,
+  StudyStepNavBar,
   type StudyFreeMove,
   type StudyQaEntry,
 } from '../features/study/StudyLessonTabs';
@@ -691,22 +692,6 @@ export function StudyBoardModal({
                   setFreeHistory([]);
                   setStepIndex(idx);
                 }}
-                onPrevStep={() => {
-                  setAutoPlaying(false);
-                  if (freeHistory.length > 0) {
-                    setFreeHistory((h) => h.slice(0, -1));
-                  } else {
-                    setStepIndex((i) => Math.max(0, i - 1));
-                  }
-                }}
-                onNextStep={() => {
-                  setAutoPlaying(false);
-                  setStepIndex((i) => {
-                    const next = Math.min(activeSteps.length, i + 1);
-                    if (next > i) soundService.playMove();
-                    return next;
-                  });
-                }}
               />
             )}
 
@@ -721,6 +706,36 @@ export function StudyBoardModal({
               />
             )}
           </div>
+
+          {lesson && rightTab === 'lesson' && activeSteps.length > 0 && (
+            <StudyStepNavBar
+              stepIndex={stepIndex}
+              totalSteps={activeSteps.length}
+              freeHistoryLength={freeHistory.length}
+              nextLessonStep={nextLessonStep}
+              onPrevStep={() => {
+                setAutoPlaying(false);
+                if (freeHistory.length > 0) {
+                  setFreeHistory((h) => h.slice(0, -1));
+                } else {
+                  setStepIndex((i) => Math.max(0, i - 1));
+                }
+              }}
+              onNextStep={() => {
+                setAutoPlaying(false);
+                setStepIndex((i) => {
+                  const next = Math.min(activeSteps.length, i + 1);
+                  if (next > i) soundService.playMove();
+                  return next;
+                });
+              }}
+              onRestart={() => {
+                setAutoPlaying(false);
+                setFreeHistory([]);
+                setStepIndex(0);
+              }}
+            />
+          )}
 
           <form
             onSubmit={handleSubmitForm}

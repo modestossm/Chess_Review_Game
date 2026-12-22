@@ -47,8 +47,98 @@ interface StudyLessonTabProps {
   onSelectMainLine: () => void;
   onSelectBranch: (branch: ValidatedStudyBranch) => void;
   onSelectStepIndex: (idx: number) => void;
+}
+
+interface StudyStepNavBarProps {
+  stepIndex: number;
+  totalSteps: number;
+  freeHistoryLength: number;
+  nextLessonStep: ValidatedStudyStep | null;
   onPrevStep: () => void;
   onNextStep: () => void;
+  onRestart: () => void;
+}
+
+export function StudyStepNavBar({
+  stepIndex,
+  totalSteps,
+  freeHistoryLength,
+  nextLessonStep,
+  onPrevStep,
+  onNextStep,
+  onRestart,
+}: StudyStepNavBarProps) {
+  const { t } = useI18n();
+  if (totalSteps <= 0) return null;
+
+  const isAtEnd = stepIndex >= totalSteps && freeHistoryLength === 0;
+  const progressPct = Math.round((Math.min(stepIndex, totalSteps) / totalSteps) * 100);
+
+  return (
+    <div
+      data-testid="study-step-nav"
+      className="shrink-0 grid grid-cols-[auto_1fr_auto] items-center gap-2.5 px-3 py-2 border-t border-line-subtle bg-surface-card"
+    >
+      <button
+        type="button"
+        data-testid="study-prev-step-btn"
+        disabled={stepIndex <= 0 && freeHistoryLength === 0}
+        onClick={onPrevStep}
+        className="h-9 min-w-[92px] px-2.5 rounded-lg border border-line-strong bg-surface-subtle hover:bg-surface-inset text-stone-800 dark:text-stone-100 text-xs font-semibold inline-flex items-center justify-center gap-1 disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+      >
+        <ChevronLeft className="w-4 h-4 shrink-0" />
+        <span>{t.review.studyLab.prevStep}</span>
+      </button>
+
+      <div className="min-w-0 space-y-1 px-0.5">
+        <div className="flex items-center justify-between text-[10px] text-stone-500 dark:text-stone-400">
+          <span className="truncate">{t.review.studyLab.stepProgress}</span>
+          <span className="font-mono tabular-nums shrink-0">
+            {t.review.studyLab.stepOf
+              .replace('{current}', String(stepIndex))
+              .replace('{total}', String(totalSteps))}
+          </span>
+        </div>
+        <div className="h-1 w-full rounded-full bg-surface-inset overflow-hidden">
+          <div
+            className="h-full rounded-full bg-emerald-600 dark:bg-emerald-500 transition-all duration-200"
+            style={{ width: `${progressPct}%` }}
+          />
+        </div>
+      </div>
+
+      <button
+        type="button"
+        data-testid="study-next-step-btn"
+        disabled={freeHistoryLength > 0}
+        onClick={() => {
+          if (isAtEnd) {
+            onRestart();
+          } else {
+            onNextStep();
+          }
+        }}
+        className="h-9 min-w-[132px] px-3 rounded-lg bg-emerald-700 hover:bg-emerald-600 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+      >
+        {isAtEnd ? (
+          <>
+            <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+            <span>{t.review.studyLab.restartStep}</span>
+          </>
+        ) : (
+          <>
+            <span>{t.review.studyLab.nextStep}</span>
+            {nextLessonStep && (
+              <span className="font-mono text-[11px] opacity-85 hidden sm:inline">
+                {nextLessonStep.san}
+              </span>
+            )}
+            <ChevronRight className="w-4 h-4 shrink-0" />
+          </>
+        )}
+      </button>
+    </div>
+  );
 }
 
 export function StudyLessonTab({
@@ -63,14 +153,10 @@ export function StudyLessonTab({
   onSelectMainLine,
   onSelectBranch,
   onSelectStepIndex,
-  onPrevStep,
-  onNextStep,
 }: StudyLessonTabProps) {
   const { t, locale } = useI18n();
 
   const totalSteps = activeSteps.length;
-  const isAtEnd = totalSteps > 0 && stepIndex >= totalSteps && freeHistory.length === 0;
-  const progressPct = totalSteps > 0 ? Math.round((Math.min(stepIndex, totalSteps) / totalSteps) * 100) : 0;
 
   const currentStepSanCode = currentStep
     ? `${currentStep.moveNumber}${currentStep.color === 'w' ? '.' : '...'} ${currentStep.san}`
@@ -201,73 +287,6 @@ export function StudyLessonTab({
           </>
         )}
       </div>
-
-      {/* Primary Step-by-Step Navigation Bar */}
-      {totalSteps > 0 && (
-        <div
-          data-testid="study-step-nav"
-          className="grid grid-cols-[auto_1fr_auto] items-center gap-2"
-        >
-          <button
-            type="button"
-            data-testid="study-prev-step-btn"
-            disabled={stepIndex <= 0 && freeHistory.length === 0}
-            onClick={onPrevStep}
-            className="h-9 px-2.5 rounded-lg border border-line-strong bg-surface-subtle hover:bg-surface-inset text-stone-800 dark:text-stone-100 text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
-          >
-            <ChevronLeft className="w-4 h-4 shrink-0" />
-            <span>{t.review.studyLab.prevStep}</span>
-          </button>
-
-          <div className="min-w-0 space-y-1 px-1">
-            <div className="flex items-center justify-between text-[10px] text-stone-500 dark:text-stone-400">
-              <span className="truncate">{t.review.studyLab.stepProgress}</span>
-              <span className="font-mono tabular-nums shrink-0">
-                {t.review.studyLab.stepOf
-                  .replace('{current}', String(stepIndex))
-                  .replace('{total}', String(totalSteps))}
-              </span>
-            </div>
-            <div className="h-1 w-full rounded-full bg-surface-inset overflow-hidden">
-              <div
-                className="h-full rounded-full bg-emerald-600 dark:bg-emerald-500 transition-all duration-200"
-                style={{ width: `${progressPct}%` }}
-              />
-            </div>
-          </div>
-
-          <button
-            type="button"
-            data-testid="study-next-step-btn"
-            disabled={freeHistory.length > 0}
-            onClick={() => {
-              if (isAtEnd) {
-                onSelectStepIndex(0);
-              } else {
-                onNextStep();
-              }
-            }}
-            className="h-9 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-600 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
-          >
-            {isAtEnd ? (
-              <>
-                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                <span>{t.review.studyLab.restartStep}</span>
-              </>
-            ) : (
-              <>
-                <span>{t.review.studyLab.nextStep}</span>
-                {nextLessonStep && (
-                  <span className="font-mono text-[11px] opacity-85 hidden sm:inline">
-                    {nextLessonStep.san}
-                  </span>
-                )}
-                <ChevronRight className="w-4 h-4 shrink-0" />
-              </>
-            )}
-          </button>
-        </div>
-      )}
 
       {/* Variations (sober stone pills) */}
       {availableBranches.length > 0 && (
