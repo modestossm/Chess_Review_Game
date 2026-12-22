@@ -9,7 +9,7 @@ import {
   type PieceType,
   type Square,
 } from '@chess/chess-core';
-import { TIME_CONTROLS, formatClockMs, type TimeControlKey } from '@chess/contracts';
+import { TIME_CONTROLS, formatClockMs, getTimeControl, type TimeControlKey } from '@chess/contracts';
 import {
   Copy,
   Flag,
@@ -47,8 +47,20 @@ import {
   type RatingHistoryItem,
   type UserRankingsResponse,
 } from '../services/realtimeClient';
+import { readJsonStorage, writeJsonStorage } from '../services/clientStorage';
 import { soundService } from '../services/sound';
 import { saveGame, type StoredGame } from '../services/storage';
+
+const DEFAULT_ONLINE_TC: TimeControlKey = '10+0';
+const ONLINE_TC_STORAGE_KEY = 'chess-review-online-tc-v1';
+
+function readStoredOnlineTc(): TimeControlKey {
+  const saved = readJsonStorage<unknown>(ONLINE_TC_STORAGE_KEY);
+  if (typeof saved === 'string' && getTimeControl(saved)) {
+    return saved as TimeControlKey;
+  }
+  return DEFAULT_ONLINE_TC;
+}
 
 interface OnlineViewProps {
   initialRoomCode?: string | null;
@@ -73,7 +85,11 @@ export function OnlineView({
   const { copied: inviteCopied, copy: copyInvite } = useClipboardFeedback();
   const playMoveSound = useMoveSound();
 
-  const [selectedTc, setSelectedTc] = useState<TimeControlKey>('3+2');
+  const [selectedTc, setSelectedTc] = useState<TimeControlKey>(() => readStoredOnlineTc());
+  const handleSelectTc = useCallback((tc: TimeControlKey) => {
+    setSelectedTc(tc);
+    writeJsonStorage(ONLINE_TC_STORAGE_KEY, tc);
+  }, []);
   const [guestName, setGuestName] = useState(
     () => profile.displayName.trim() || loadSavedGuestSession()?.displayName || '',
   );
@@ -592,7 +608,7 @@ export function OnlineView({
       <OnlineLobby
         isAuthenticated={Boolean(user)}
         selectedTc={selectedTc}
-        onSelectTc={setSelectedTc}
+        onSelectTc={handleSelectTc}
         guestName={guestName}
         onGuestNameChange={setGuestName}
         joinCodeInput={joinCodeInput}

@@ -6,7 +6,17 @@ export type RankedCategory = (typeof RANKED_CATEGORIES)[number];
 export const TIME_CONTROL_CATEGORIES = [...RANKED_CATEGORIES, 'casual'] as const;
 export type TimeControlCategory = (typeof TIME_CONTROL_CATEGORIES)[number];
 
-export const RANKED_TIME_CONTROL_KEYS = ['1+0', '2+1', '3+2', '5+0', '10+0', '15+10'] as const;
+export const RANKED_TIME_CONTROL_KEYS = [
+  '1+0',
+  '1+1',
+  '2+1',
+  '3+0',
+  '3+2',
+  '5+0',
+  '10+0',
+  '10+5',
+  '15+10',
+] as const;
 export type RankedTimeControlKey = (typeof RANKED_TIME_CONTROL_KEYS)[number];
 
 export const ALL_TIME_CONTROL_KEYS = [...RANKED_TIME_CONTROL_KEYS, 'unlimited'] as const;
@@ -34,12 +44,28 @@ export const TIME_CONTROLS: Readonly<Record<TimeControlKey, TimeControlSpec>> = 
     incrementMs: 0,
     rankedAllowed: true,
   },
+  '1+1': {
+    key: '1+1',
+    label: '1+1',
+    category: 'bullet',
+    initialTimeMs: 60_000,
+    incrementMs: 1_000,
+    rankedAllowed: true,
+  },
   '2+1': {
     key: '2+1',
     label: '2+1',
     category: 'bullet',
     initialTimeMs: 120_000,
     incrementMs: 1_000,
+    rankedAllowed: true,
+  },
+  '3+0': {
+    key: '3+0',
+    label: '3+0',
+    category: 'blitz',
+    initialTimeMs: 180_000,
+    incrementMs: 0,
     rankedAllowed: true,
   },
   '3+2': {
@@ -64,6 +90,14 @@ export const TIME_CONTROLS: Readonly<Record<TimeControlKey, TimeControlSpec>> = 
     category: 'rapid',
     initialTimeMs: 600_000,
     incrementMs: 0,
+    rankedAllowed: true,
+  },
+  '10+5': {
+    key: '10+5',
+    label: '10+5',
+    category: 'rapid',
+    initialTimeMs: 600_000,
+    incrementMs: 5_000,
     rankedAllowed: true,
   },
   '15+10': {
